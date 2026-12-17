@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="XYNRA SYSTEM - Sistem Kasir & Manajemen Bisnis Terpadu">
+    <title>XYNRA SYSTEM</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/variables.css">
+    <link rel="stylesheet" href="css/reset.css">
+    <link rel="stylesheet" href="css/layout.css">
+    <link rel="stylesheet" href="css/components.css">
+    <link rel="stylesheet" href="css/pos.css">
+    <link rel="stylesheet" href="css/dashboard.css">
+    <link rel="stylesheet" href="css/reports.css">
+    <link rel="stylesheet" href="css/inventory.css">
+    <link rel="stylesheet" href="css/settings.css">
+    <link rel="stylesheet" href="css/responsive.css">
+    <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#1a1a2e">
+    <!-- Chart.js for dashboard charts -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <!-- JsBarcode for barcode printing -->
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+</head>
+<body>
+    <div id="app" class="app">
+        <!-- Loading Screen -->
+        <div id="loading-screen" class="loading-screen" role="status" aria-label="Memuat XYNRA SYSTEM">
+            <div class="loading-content">
+                <div class="loading-logo">
+                    <svg viewBox="0 0 64 64" class="logo-svg">
+                        <defs>
+                            <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" style="stop-color:#00d4aa"/>
+                                <stop offset="100%" style="stop-color:#0099ff"/>
+                            </linearGradient>
+                        </defs>
+                        <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#logoGradient)"/>
+                        <text x="32" y="42" font-family="JetBrains Mono, monospace" font-size="28" font-weight="700" fill="white" text-anchor="middle">X</text>
+                    </svg>
+                </div>
+                <h1 class="loading-title">XYNRA SYSTEM</h1>
+                <p class="loading-subtitle">Sistem Kasir & Manajemen Bisnis Terpadu</p>
+                <div class="loading-progress">
+                    <div class="loading-bar" id="loading-bar"></div>
+                </div>
+                <p class="loading-text" id="loading-text">Menginisialisasi sistem...</p>
+            </div>
+        </div>
+
+        <!-- Main App Shell -->
+        <header id="top-bar" class="top-bar" role="banner">
+            <div class="top-bar-left">
+                <button class="menu-toggle" id="menu-toggle" aria-label="Buka menu" aria-expanded="false">
+                    <span class="hamburger"></span>
+                </button>
+                <a href="#" class="brand-link" id="brand-link">
+                    <span class="brand-icon" aria-hidden="true">
+                        <img src="assets/logo-xynra.png" alt="XYNRA Logo" class="brand-logo-img">
+                    </span>
+                    <span class="brand-text">XYNRA</span>
+                </a>
+                <span class="brand-badge" id="business-type-badge">Restoran</span>
+            </div>
+
+            <div class="top-bar-center">
+                <div class="search-box" id="search-box">
+                    <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20">
+                        <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/>
+                        <path d="M21 21l-4.35-4.35" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <input type="search" id="global-search" placeholder="Cari produk, transaksi, pelanggan..." aria-label="Pencarian global">
+                    <div class="search-results" id="search-results" role="listbox"></div>
+                </div>
+            </div>
+
+            <div class="top-bar-right">
+                <div class="top-bar-actions">
+                    <!-- Connection Status Indicator -->
+                    <div class="connection-status online" id="connection-status" role="status" aria-label="Status koneksi">
+                        <span class="status-dot"></span>
+                        <span class="status-text" id="connection-status-text">Online</span>
+                    </div>
+                    <button class="icon-btn" id="quick-sale-btn" aria-label="Penjualan Cepat (F1)" title="Penjualan Cepat (F1)">
+                        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                        <span class="btn-label">Jual</span>
+                    </button>
+                    <button class="icon-btn" id="notifications-btn" aria-label="Notifikasi" aria-haspopup="true">
+                        <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                        <span class="notification-badge" id="notification-badge" aria-label="3 notifikasi baru">3</span>
+                    </button>
+                    <button class="icon-btn" id="theme-toggle" aria-label="Toggle tema gelap/terang">
+                        <svg class="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="1" x2="12" y2="3" stroke="currentColor" stroke-width="2"/><line x1="12" y1="21" x2="12" y2="23" stroke="currentColor" stroke-width="2"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64" stroke="currentColor" stroke-width="2"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" stroke="currentColor" stroke-width="2"/><line x1="1" y1="12" x2="3" y2="12" stroke="currentColor" stroke-width="2"/><line x1="21" y1="12" x2="23" y2="12" stroke="currentColor" stroke-width="2"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36" stroke="currentColor" stroke-width="2"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22" stroke="currentColor" stroke-width="2"/></svg>
+                        <svg class="moon-icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                    </button>
+                </div>
+                <div class="user-menu" id="user-menu">
+                    <button class="user-menu-trigger" id="user-menu-trigger" aria-haspopup="true" aria-expanded="false">
+                        <div class="user-avatar" id="user-avatar">U</div>
+                        <div class="user-info">
+                            <span class="user-name" id="user-name">User</span>
+                            <span class="user-role" id="user-role">Owner</span>
+                        </div>
+                        <svg class="chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                    </button>
+                    <div class="user-dropdown" id="user-dropdown" role="menu">
+                        <div class="dropdown-header">
+                            <div class="user-avatar large" id="dropdown-avatar">U</div>
+                            <div>
+                                <p class="dropdown-name" id="dropdown-name">User</p>
+                                <p class="dropdown-email" id="dropdown-email">user@xynra.com</p>
+                            </div>
+                        </div>
+                        <div class="dropdown-divider"></div>
+                        <a href="#/profile" class="dropdown-item" role="menuitem">
+                            <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span>Profil</span>
+                        </a>
+                        <a href="#/settings" class="dropdown-item" role="menuitem">
+                            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span>Pengaturan</span>
+                        </a>
+                        <a href="#/reports" class="dropdown-item" role="menuitem">
+                            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="2"/><polyline points="14 2 14 8 20 8" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16" y1="13" x2="8" y2="13" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16" y1="17" x2="8" y2="17" fill="none" stroke="currentColor" stroke-width="2"/><polyline points="10 9 9 9 8 9" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span>Laporan</span>
+                        </a>
+                        <div class="dropdown-divider"></div>
+                        <button class="dropdown-item danger" id="logout-btn" role="menuitem">
+                            <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="2"/><polyline points="16 17 21 12 16 7" fill="none" stroke="currentColor" stroke-width="2"/><line x1="21" y1="12" x2="9" y2="12" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span>Keluar</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <aside id="sidebar" class="sidebar" role="navigation" aria-label="Menu utama">
+            <nav class="sidebar-nav">
+                <ul class="nav-list" role="list">
+                    <li class="nav-section">
+                        <span class="nav-section-title">UTAMA</span>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/pos" class="nav-link active" data-page="pos" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><line x1="8" y1="21" x2="16" y2="21" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="17" x2="12" y2="21" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Kasir (POS)</span>
+                            <kbd class="nav-shortcut">F1</kbd>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/dashboard" class="nav-link" data-page="dashboard" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2"/><rect x="14" y="3" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3" y="14" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2"/><rect x="14" y="14" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Dashboard</span>
+                            <kbd class="nav-shortcut">F2</kbd>
+                        </a>
+                    </li>
+                    <li class="nav-section">
+                        <span class="nav-section-title">MANAJEMEN</span>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/inventory" class="nav-link" data-page="inventory" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" fill="none" stroke="currentColor" stroke-width="2"/><polyline points="3.27 6.96 12 12.01 20.73 6.96" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="22.08" x2="12" y2="12" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Inventaris</span>
+                            <kbd class="nav-shortcut">F3</kbd>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/stock-opname" class="nav-link" data-page="stock-opname" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><line x1="9" y1="9" x2="15" y2="15" fill="none" stroke="currentColor" stroke-width="2"/><line x1="15" y1="9" x2="9" y2="15" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Stock Opname</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/products" class="nav-link" data-page="products" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="8" x2="12" y2="12" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="16" x2="12.01" y2="16" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Produk & Kategori</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/customers" class="nav-link" data-page="customers" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M23 21v-2a4 4 0 0 0-3-3.87" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 3.13a4 4 0 0 1 0 7.75" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Pelanggan</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/suppliers" class="nav-link" data-page="suppliers" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Supplier</span>
+                        </a>
+                    </li>
+                    <li class="nav-section">
+                        <span class="nav-section-title">LAPORAN & ANALITIK</span>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/reports" class="nav-link" data-page="reports" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="2"/><polyline points="14 2 14 8 20 8" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16" y1="13" x2="8" y2="13" fill="none" stroke="currentColor" stroke-width="2"/><line x1="16" y1="17" x2="8" y2="17" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Laporan Penjualan</span>
+                            <kbd class="nav-shortcut">F4</kbd>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/analytics" class="nav-link" data-page="analytics" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="20" x2="12" y2="4" fill="none" stroke="currentColor" stroke-width="2"/><line x1="6" y1="20" x2="6" y2="14" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Analitik Bisnis</span>
+                        </a>
+                    </li>
+                    <li class="nav-section">
+                        <span class="nav-section-title">SISTEM</span>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/settings" class="nav-link" data-page="settings" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Pengaturan</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/users" class="nav-link" data-page="users" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/><line x1="20" y1="8" x2="20" y2="14" fill="none" stroke="currentColor" stroke-width="2"/><line x1="23" y1="11" x2="17" y2="11" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Manajemen User</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="#/backup" class="nav-link" data-page="backup" role="menuitem">
+                            <svg class="nav-icon" viewBox="0 0 24 24"><polyline points="23 19 12 19 12 6 2 6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M17 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                            <span class="nav-label">Backup & Restore</span>
+                        </a>
+                    </li>
+                </ul>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="business-info" id="sidebar-business-info">
+                    <p class="business-name" id="sidebar-business-name">XYNRA Demo</p>
+                    <p class="business-address" id="sidebar-business-address">Jl. Contoh No. 123, Jakarta</p>
+                </div>
+                <div class="version-info">
+                    <span>v1.0.0</span>
+                    <a href="#" class="help-link" target="_blank">Bantuan</a>
+                </div>
+            </div>
+        </aside>
+
+        <div class="sidebar-overlay" id="sidebar-overlay" aria-hidden="true"></div>
+
+        <main id="main-content" class="main-content" role="main">
+            <!-- Page content will be loaded here -->
+        </main>
+
+        <!-- Floating Action Button for Mobile -->
+        <button class="fab" id="fab" aria-label="Aksi cepat">
+            <svg class="fab-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+        </button>
+
+        <!-- Toast Container -->
+        <div class="toast-container" id="toast-container" aria-live="polite" aria-label="Notifikasi"></div>
+
+        <!-- Modal Container -->
+        <div class="modal-container" id="modal-container" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden></div>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <div class="footer-content">
+                <div class="footer-company">
+                    <strong>PT. XYNRA SUKSES ABADI</strong>
+                    <span class="footer-divider">|</span>
+                    <span>Sistem Kasir & Manajemen Bisnis Terpadu</span>
+                </div>
+                <div class="footer-copyright">
+                    &copy; <span id="footer-year">2026</span> PT. XYNRA SUKSES ABADI. All Rights Reserved.
+                </div>
+            </div>
+        </footer>
+
+        <!-- Auth Layout (visible only during authentication) -->
+        <div id="auth-layout" class="auth-layout" style="display: none; position: fixed; inset: 0; z-index: var(--z-max); background: var(--color-bg-primary);">
+            <div class="auth-wrapper" style="max-width: 420px; margin: var(--space-8) auto; padding: var(--space-6) var(--space-4); border-radius: var(--radius-xl); background: var(--color-bg-elevated); box-shadow: var(--color-shadow-xl); width: 100%;">
+                <div id="auth-content"></div>
+            </div>
+        </div>
+
+        <!-- Main App Shell (visible after authentication) -->
+        <div id="app-shell" class="app-shell" style="display: none; position: relative; min-height: 100vh; overflow-x: hidden;">
+            <!-- Top Bar & Sidebar etc. will be rendered by main.js -->
+
+    <!-- Scripts -->
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>

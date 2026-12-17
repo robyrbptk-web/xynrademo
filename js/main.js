@@ -1,0 +1,247 @@
+/**
+ * XYNRA SYSTEM - Main Entry Point
+ * Sistem Kasir & Manajemen Bisnis Terpadu
+ */
+
+import { App } from './app.js';
+import { Router } from './router.js';
+import { StateManager } from './state.js';
+import { API } from './api.js';
+import { UI } from './ui.js';
+import { POS } from './pos.js';
+import { Dashboard } from './dashboard.js';
+import { Inventory } from './inventory.js';
+import { Reports } from './reports.js';
+import { Settings } from './settings.js';
+import { StockOpname } from './stock-opname.js';
+import { Auth } from './auth.js';
+import { Notification } from './notification.js';
+import { Modal } from './modal.js';
+import { Export } from './export.js';
+import { KeyboardShortcuts } from './keyboard.js';
+import { Theme } from './theme.js';
+import { BusinessTypes } from './business-types.js';
+import * as OfflineDB from './offline-db.js';
+import { SyncManager } from './sync-manager.js';
+
+// Initialize the application
+document.addEventListener('DOMContentLoaded', async () => {
+    try {
+        // Show loading screen
+        const loadingScreen = document.getElementById('loading-screen');
+        const loadingBar = document.getElementById('loading-bar');
+        const loadingText = document.getElementById('loading-text');
+
+        const updateLoading = (progress, text) => {
+            if (loadingBar) loadingBar.style.width = `${progress}%`;
+            if (loadingText) loadingText.textContent = text;
+        };
+
+        updateLoading(10, 'Menginisialisasi sistem...');
+
+        // Initialize core services
+        const state = new StateManager();
+        updateLoading(20, 'Memuat state aplikasi...');
+
+        const api = new API(state);
+        updateLoading(30, 'Menghubungkan ke server...');
+
+        const auth = new Auth(state, api);
+        updateLoading(40, 'Memverifikasi autentikasi...');
+
+        const theme = new Theme();
+        updateLoading(50, 'Menerapkan tema...');
+
+        const notification = new Notification();
+        updateLoading(60, 'Menyiapkan notifikasi...');
+
+        const modal = new Modal();
+        updateLoading(70, 'Memuat komponen UI...');
+
+        const ui = new UI(state, notification, modal);
+        updateLoading(80, 'Menginisialisasi antarmuka...');
+
+        const router = new Router();
+        updateLoading(90, 'Menyiapkan routing...');
+
+        // Initialize feature modules
+        const pos = new POS(state, api, ui, notification, modal);
+        const dashboard = new Dashboard(state, api, ui, notification);
+        const inventory = new Inventory(state, api, ui, notification, modal);
+        const reports = new Reports(state, api, ui, notification, modal);
+        const settings = new Settings(state, api, ui, notification, modal);
+        const stockOpname = new StockOpname(state, api, ui, notification, modal);
+        const exportModule = new Export(state, api, ui, notification);
+        const keyboard = new KeyboardShortcuts(state, ui, pos, dashboard);
+        const businessTypes = new BusinessTypes(state, ui);
+
+        // Create main app instance
+        const app = new App({
+            state,
+            api,
+            auth,
+            theme,
+            notification,
+            modal,
+            ui,
+            router,
+            pos,
+            dashboard,
+            inventory,
+            reports,
+            settings,
+            stockOpname,
+            export: exportModule,
+            keyboard,
+            businessTypes
+        });
+
+        // Make app globally accessible for debugging
+        window.XYNRA = app;
+
+        // Initialize app
+        await app.init();
+        updateLoading(100, 'Siap digunakan!');
+
+        // Initialize offline-first: IndexedDB and Sync Manager
+        try {
+            await OfflineDB.initOfflineData();
+            
+            const syncManager = new SyncManager(api, state, notification);
+            await syncManager.init();
+            
+            // Expose for debugging
+            window.SyncManager = syncManager;
+            
+            // Show sync status indicator
+            syncManager.subscribe((event) => {
+                if (event.type === 'sync-complete' && event.synced > 0) {
+                    console.log(`[Sync] Synced ${event.synced} items`);
+                }
+            });
+            
+            console.log('[Offline] Offline-first mode initialized');
+        } catch (error) {
+            console.error('[Offline] Offline init failed:', error);
+        }
+
+        // Show/hide auth/layout based on authentication state
+        const authLayout = document.getElementById('auth-layout');
+        const appShell = document.getElementById('app-shell');
+
+        // Check initial auth state from state manager
+        const initialAuth = app.modules.state.get('app.authenticated') === true;
+        
+        if (initialAuth) {
+            // User is already logged in - show app shell
+            if (authLayout) authLayout.style.display = 'none';
+            if (appShell) appShell.style.display = 'block';
+        } else {
+            // User is not logged in - show auth layout
+            if (authLayout) authLayout.style.display = 'block';
+            if (appShell) appShell.style.display = 'none';
+        }
+
+        // Subscribe to auth state changes via state manager
+        const unsubscribe = app.modules.state.on('app:authenticated', (value) => {
+            if (value === true) {
+                // Authenticated - show app shell, hide auth layout
+                if (authLayout) authLayout.style.display = 'none';
+                if (appShell) appShell.style.display = 'block';
+                // Initialize UI components after auth
+                setTimeout(() => {
+                    if (ui) ui.initComponents();
+                }, 100);
+            } else {
+                // Not authenticated - show auth layout, hide app shell
+                if (authLayout) authLayout.style.display = 'block';
+                if (appShell) appShell.style.display = 'none';
+            }
+        });
+
+        // Hide loading screen
+        setTimeout(() => {
+            loadingScreen.classList.add('hidden');
+            setTimeout(() => {
+                loadingScreen.style.display = 'none';
+            }, 500);
+        }, 500);
+
+        // Cleanup unsubscribe on unload
+        window.addEventListener('beforeunload', () => {
+            unsubscribe();
+        });
+
+        console.log('🚀 XYNRA SYSTEM initialized successfully');
+        console.log('Version: 1.0.0');
+        console.log('Business Type:', state.getBusinessType());
+
+    } catch (error) {
+        console.error('Failed to initialize XYNRA SYSTEM:', error);
+        const loadingScreen = document.getElementById('loading-screen');
+        const loadingText = document.getElementById('loading-text');
+        if (loadingText) loadingText.textContent = 'Gagal memuat aplikasi. Silakan refresh halaman.';
+        loadingText.style.color = 'var(--color-error-500)';
+    }
+});
+
+// Service Worker Registration
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        const swUrl = new URL('sw.js', window.location.href).href;
+        navigator.serviceWorker.register(swUrl)
+            .then(registration => {
+                console.log('SW registered:', registration.scope);
+            })
+            .catch(error => {
+                console.log('SW registration failed:', error);
+            });
+    });
+}
+
+// Handle online/offline status
+window.addEventListener('online', () => {
+    document.body.classList.remove('offline');
+    if (window.XYNRA?.notification) {
+        window.XYNRA.notification.success('Koneksi internet tersambung kembali');
+    }
+});
+
+window.addEventListener('offline', () => {
+    document.body.classList.add('offline');
+    if (window.XYNRA?.notification) {
+        window.XYNRA.notification.warning('Koneksi internet terputus. Mode offline aktif.');
+    }
+});
+
+// Global error handler
+window.addEventListener('error', (event) => {
+    console.error('Global error:', event.error);
+    if (window.XYNRA?.notification) {
+        window.XYNRA.notification.error('Terjadi kesalahan tidak terduga');
+    }
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+    console.error('Unhandled rejection:', event.reason);
+    if (window.XYNRA?.notification) {
+        window.XYNRA.notification.error('Terjadi kesalahan pada operasi async');
+    }
+});
+
+// Prevent zoom on double tap for mobile
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (event) => {
+    const now = Date.now();
+    if (now - lastTouchEnd <= 300) {
+        event.preventDefault();
+    }
+    lastTouchEnd = now;
+}, { passive: false });
+
+// Handle visibility change for real-time updates
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && window.XYNRA?.state) {
+        window.XYNRA.state.refreshAllData();
+    }
+});

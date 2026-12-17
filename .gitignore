@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+
+# Env / secrets
+.env
+.env.local
+.env*.local
+
+# Build output
+.vercel/
+.netlify/
+dist/
+build/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Misc
+*.log
+*.tmp
+debug.log
+pos_backup.js
+tanya.css

@@ -1,0 +1,166 @@
+/**
+ * XYNRA SYSTEM - Notification Manager
+ */
+
+export class Notification {
+    constructor() {
+        this.permission = 'default';
+        this.sounds = {};
+    }
+
+    async init(app) {
+        this.app = app;
+
+        // Request notification permission
+        if ('Notification' in window) {
+            this.permission = Notification.permission;
+            if (this.permission === 'default') {
+                // Don't request immediately, wait for user interaction
+            }
+        }
+
+        // Load notification sounds
+        this.loadSounds();
+
+        // Listen for permission requests
+        document.addEventListener('click', () => this.requestPermission(), { once: true });
+    }
+
+    loadSounds() {
+        const soundFiles = {
+            success: 'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBSuBzvLZiTYIG2m98OScTgwOUarm7blmGgU7k9n1unEiBC13yO/eizEIHWq+8+OWT',
+            error: 'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBSuBzvLZiTYIG2m98OScTgwOUarm7blmGgU7k9n1unEiBC13yO/eizEIHWq+8+OWT',
+            warning: 'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBSuBzvLZiTYIG2m98OScTgwOUarm7blmGgU7k9n1unEiBC13yO/eizEIHWq+8+OWT',
+            info: 'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBSuBzvLZiTYIG2m98OScTgwOUarm7blmGgU7k9n1unEiBC13yO/eizEIHWq+8+OWT'
+        };
+
+        for (const [name, src] of Object.entries(soundFiles)) {
+            const audio = new Audio(src);
+            audio.volume = 0.3;
+            this.sounds[name] = audio;
+        }
+    }
+
+    async requestPermission() {
+        if ('Notification' in window && this.permission === 'default') {
+            try {
+                this.permission = await Notification.requestPermission();
+            } catch (e) {
+                console.warn('Notification permission request failed:', e);
+            }
+        }
+    }
+
+    show(type, title, message, options = {}) {
+        const { duration = 5000, sound = true, persistent = false, action } = options;
+
+        // Play sound
+        if (sound && this.app.modules.state.get('settings.soundEnabled') !== false) {
+            this.playSound(type);
+        }
+
+        // Show browser notification if permitted
+        if (this.permission === 'granted' && (options.browser || persistent)) {
+            this.showBrowserNotification(title, message, options);
+        }
+
+        // Show in-app toast
+        return this.app.modules.ui.showToast(type, title, message, persistent ? 0 : duration);
+    }
+
+    showBrowserNotification(title, message, options = {}) {
+        const notification = new Notification(title, {
+            body: message,
+            icon: '/xynra/assets/icon-192.png',
+            badge: '/xynra/assets/icon-72.png',
+            tag: options.tag,
+            requireInteraction: options.persistent || false,
+            silent: !options.sound
+        });
+
+        if (options.action) {
+            notification.onclick = () => {
+                window.focus();
+                options.action();
+                notification.close();
+            };
+        }
+
+        if (!options.persistent) {
+            setTimeout(() => notification.close(), 5000);
+        }
+    }
+
+    playSound(type) {
+        const sound = this.sounds[type];
+        if (sound) {
+            sound.currentTime = 0;
+            sound.play().catch(() => {
+                // Ignore autoplay errors
+            });
+        }
+    }
+
+    success(title, message, options) {
+        return this.show('success', title, message, options);
+    }
+
+    error(title, message, options) {
+        return this.show('error', title, message, options);
+    }
+
+    warning(title, message, options) {
+        return this.show('warning', title, message, options);
+    }
+
+    info(title, message, options) {
+        return this.show('info', title, message, options);
+    }
+
+    // Specialized notifications
+    saleCompleted(transaction) {
+        return this.success(
+            'Penjualan Berhasil',
+            `Transaksi #${transaction.id.slice(-6).toUpperCase()} - ${this.app.modules.ui.formatCurrency(transaction.total)}`,
+            { tag: `sale-${transaction.id}`, action: () => this.app.modules.reports.viewTransaction(transaction.id) }
+        );
+    }
+
+    lowStock(product) {
+        return this.warning(
+            'Stok Menipis',
+            `${product.name} tersisa ${product.stock} unit`,
+            { tag: `lowstock-${product.id}`, persistent: true, action: () => this.app.navigateTo('inventory') }
+        );
+    }
+
+    outOfStock(product) {
+        return this.error(
+            'Stok Habis',
+            `${product.name} telah habis`,
+            { tag: `outofstock-${product.id}`, persistent: true, action: () => this.app.navigateTo('inventory') }
+        );
+    }
+
+    syncCompleted(count) {
+        return this.info(
+            'Sinkronisasi Selesai',
+            `${count} data telah disinkronkan`
+        );
+    }
+
+    backupCompleted() {
+        return this.success(
+            'Backup Berhasil',
+            'Data telah dibackup ke cloud'
+        );
+    }
+
+    updateAvailable() {
+        return this.info(
+            'Update Tersedia',
+            'Versi baru XYNRA SYSTEM siap diinstall',
+            { persistent: true, action: () => window.location.reload() }
+        );
+    }
+}
