@@ -9,6 +9,17 @@ export class Reports {
         this.dateRange = { start: null, end: null };
         this.filters = { category: '', payment: '', user: '' };
         this.data = [];
+        this.filterCategories = [];
+        this.filterUsers = [];
+        this.businessInsights = {
+            salesTrend: 'stable',
+            topProduct: null,
+            bestCategory: null,
+            totalRevenue: 0,
+            totalProfit: 0,
+            avgTransaction: 0,
+            growthRate: 0
+        };
     }
 
     async init(app) {
@@ -34,6 +45,109 @@ export class Reports {
         } catch (_) {
             this.filterCategories = [];
             this.filterUsers = [];
+        }
+    }
+
+    loadBusinessInsights() {
+        try {
+            if (!this.data || this.data.length === 0) {
+                this.businessInsights = {
+                    salesTrend: 'stable',
+                    topProduct: null,
+                    bestCategory: null,
+                    totalRevenue: 0,
+                    totalProfit: 0,
+                    avgTransaction: 0,
+                    growthRate: 0
+                };
+                return;
+            }
+            const records = this.data;
+
+            // Calculate total revenue and profit
+            const totalRevenue = records.reduce((sum, r) => sum + (Number(r.revenue || r.total || 0) || 0), 0);
+            let totalProfit = 0;
+
+            if (this.reportType === 'profit' || this.reportType === 'products') {
+                totalProfit = records.reduce((sum, r) => sum + (Number(r.profit || 0) || 0), 0);
+            }
+
+            // Calculate average transaction
+            const totalTransactions = records.reduce((sum, r) => sum + (Number(r.transactions || r.count || 1) || 0), 0);
+            const avgTransaction = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
+
+            // Determine sales trend (compare first half vs second half)
+            let salesTrend = 'stable';
+            if (records.length >= 4) {
+                const mid = Math.floor(records.length / 2);
+                const firstHalf = records.slice(0, mid).reduce((sum, r) => sum + (Number(r.revenue || r.total || 0) || 0), 0);
+                const secondHalf = records.slice(mid).reduce((sum, r) => sum + (Number(r.revenue || r.total || 0) || 0), 0);
+                if (secondHalf > firstHalf * 1.05) salesTrend = 'increasing';
+                else if (firstHalf > secondHalf * 1.05) salesTrend = 'decreasing';
+            }
+
+            // Find top product
+            let topProduct = null;
+            if (this.reportType === 'products' && records.length > 0) {
+                const productMap = new Map();
+                records.forEach(r => {
+                    const name = r.name || r.product || 'Unknown';
+                    if (!productMap.has(name)) productMap.set(name, { revenue: 0, sold: 0, profit: 0 });
+                    const p = productMap.get(name);
+                    p.revenue += Number(r.revenue || 0) || 0;
+                    p.sold += Number(r.sold || 0) || 0;
+                    p.profit += Number(r.profit || 0) || 0;
+                });
+                topProduct = Array.from(productMap.entries())
+                    .sort((a, b) => b[1].revenue - a[1].revenue)[0];
+                if (topProduct) topProduct = { name: topProduct[0], revenue: topProduct[1].revenue };
+            }
+
+            // Find best category
+            let bestCategory = null;
+            if (this.reportType === 'sales' && records.length > 0) {
+                const categoryMap = new Map();
+                records.forEach(r => {
+                    const cat = r.category || 'Unknown';
+                    if (!categoryMap.has(cat)) categoryMap.set(cat, { revenue: 0, count: 0 });
+                    const c = categoryMap.get(cat);
+                    c.revenue += Number(r.revenue || 0) || 0;
+                    c.count += 1;
+                });
+                bestCategory = Array.from(categoryMap.entries())
+                    .sort((a, b) => b[1].revenue - a[1].revenue)[0];
+                if (bestCategory) bestCategory = { name: bestCategory[0], revenue: bestCategory[1].revenue };
+            }
+
+            // Calculate growth rate compared to previous period
+            let growthRate = 0;
+            if (records.length >= 2) {
+                const latest = records[records.length - 1];
+                const previous = records[records.length - 2];
+                const latestRev = Number(latest.revenue || latest.total || 0) || 0;
+                const prevRev = Number(previous.revenue || previous.total || 0) || 0;
+                if (prevRev > 0) growthRate = ((latestRev - prevRev) / prevRev) * 100;
+            }
+
+            this.businessInsights = {
+                salesTrend,
+                topProduct,
+                bestCategory,
+                totalRevenue,
+                totalProfit,
+                avgTransaction,
+                growthRate: Number(growthRate.toFixed(1))
+            };
+        } catch (_) {
+            this.businessInsights = {
+                salesTrend: 'stable',
+                topProduct: null,
+                bestCategory: null,
+                totalRevenue: 0,
+                totalProfit: 0,
+                avgTransaction: 0,
+                growthRate: 0
+            };
         }
     }
 
@@ -156,11 +270,13 @@ export class Reports {
                     data = [];
             }
             this.data = Array.isArray(data) ? data : this.getMockData(type);
+            try { this.loadBusinessInsights(); } catch (_) {}
             this.renderReport(type);
             this.populateFilters();
         } catch (error) {
             console.error('Error loading report:', error);
             this.data = this.getMockData(type);
+            try { this.loadBusinessInsights(); } catch (_) {}
             this.renderReport(type);
             this.populateFilters();
         }
@@ -351,9 +467,55 @@ export class Reports {
     }
 
     renderSalesReport() {
+        const insights = this.businessInsights;
+        const trendClass = insights.salesTrend === 'increasing' ? 'positive' :
+                          insights.salesTrend === 'decreasing' ? 'negative' : 'stable';
+
+        let insightsHtml = '';
+        if (insights.totalRevenue > 0) {
+            insightsHtml = `
+                <div class="report-insights">
+                    <div class="summary-card ${trendClass}">
+                        <div class="summary-card-header">
+                            <span class="summary-card-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2v4H3V3zm4 0h2v4H7V3zm4 0h2v4h-7V3zm4 0h2v4h-11V3zM3 15h2v4H3v-4zm4 0h2v4H7v-4zm4 0h2v4h-7v-4zm4 0h2v4h-11v-4zM3 21h2v4H3v-4zm4 0h2v4H7v-4zm4 0h2v4h-7v-4zm4 0h2v4h-11v-4z"/></svg>
+                            </span>
+                            <strong>Insights Bisnis</strong>
+                        </div>
+                        <div class="summary-card-trend ${trendClass}">
+                            <span>Tren Penjualan: <strong>${insights.salesTrend}</strong></span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(insights.totalRevenue)}</div>
+                                <div>Total Pendapatan</div>
+                            </div>
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(insights.totalProfit || 0)}</div>
+                                <div>Total Laba</div>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(insights.avgTransaction)}</div>
+                                <div>Rata-rata Transaksi</div>
+                            </div>
+                            <div>
+                                <div class="${insights.growthRate > 0 ? 'text-success' : insights.growthRate < 0 ? 'text-error' : 'text-muted'} small">
+                                    ${insights.growthRate > 0 ? '+' : ''}${insights.growthRate}%
+                                </div>
+                                <div>Growth Rate</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         return `
+            ${insightsHtml}
             <div class="table-responsive">
-                <table class="table">
+                <table class="table table-reports">
                     <thead>
                         <tr>
                             <th>Tanggal</th>
@@ -386,9 +548,32 @@ export class Reports {
     }
 
     renderProductReport() {
+        const insights = this.businessInsights;
+
+        let insightsHtml = '';
+        if (insights.topProduct) {
+            insightsHtml = `
+                <div class="report-insights">
+                    <div class="summary-card">
+                        <div class="summary-card-header">
+                            <span class="summary-card-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2v4H3V3zm4 0h2v4H7V3zm4 0h2v4H11V3zm4 0h2v4h-15V3zm2-4v2h14v-2H5zm4 8v2h12v-2H9zm2-4v2h6v-2H13zm0 4v2h4v-2H15zm-6 8v2h2v-2h-2zm6 8v2h2v-2h-2zm2-4v2h2v-2h-2zm6 8h2v4h-2V11zm4 0h2v4h-2V11zm2-4v2h2v-2h-2zm6-4v2h2v-2h-2zm4 8h2v4h-2V13z"/></svg>
+                            </span>
+                            <strong>Produk Terlaris</strong>
+                        </div>
+                        <div class="text-center">
+                            <div class="text-2xl font-bold">${this.formatCurrency(insights.topProduct.revenue)}</div>
+                            <div class="text-sm text-muted">${insights.topProduct.name}</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         return `
+            ${insightsHtml}
             <div class="table-responsive">
-                <table class="table">
+                <table class="table table-reports">
                     <thead>
                         <tr>
                             <th>Produk</th>
@@ -402,7 +587,7 @@ export class Reports {
                     </thead>
                     <tbody>
                         ${this.data.map(d => `
-                            <tr>
+                            <tr class="${d.margin > 50 ? 'table-success' : d.margin > 30 ? 'table-warning' : 'table-danger'}">
                                 <td>${d.name}</td>
                                 <td>${d.category}</td>
                                 <td class="text-center">${Number(d.sold || 0).toLocaleString('id-ID')}</td>
@@ -419,9 +604,40 @@ export class Reports {
     }
 
     renderInventoryReport() {
+        const insights = this.businessInsights;
+
+        let insightsHtml = '';
+        if (insights.totalRevenue !== undefined) {
+            const totalValue = this.data.reduce((sum, d) => sum + Number(d.value || 0) || 0, 0);
+            const lowCount = this.data.filter(d => d.status === 'LOW').length;
+            insightsHtml = `
+                <div class="report-insights">
+                    <div class="summary-card">
+                        <div class="summary-card-header">
+                            <span class="summary-card-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2v4H3V3zm4 0h2v4H7V3zm4 0h2v4H11V3zm4 0h2v4h-15V3zm2-4v2h14v-2H5zm4 8v2h12v-2H9zm2-4v2h6v-2H13zm0 4v2h4v-2H15zm-6 8v2h2v-2h-2zm6 8v2h2v-2h-2zm2-4v2h2v-2h-2zm6 8h2v4h-2V11zm4 0h2v4h-2V11zm2-4v2h2v-2h-2zm6-4v2h2v-2h-2zm4 8h2v4h-2V13z"/></svg>
+                            </span>
+                            <strong>Inventaris</strong>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(totalValue)}</div>
+                                <div>Nilai Persediaan</div>
+                            </div>
+                            <div>
+                                <div class="text-warning small">${lowCount}</div>
+                                <div>Stok Rendah</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         return `
+            ${insightsHtml}
             <div class="table-responsive">
-                <table class="table">
+                <table class="table table-reports">
                     <thead>
                         <tr>
                             <th>Produk</th>
@@ -434,19 +650,22 @@ export class Reports {
                         </tr>
                     </thead>
                     <tbody>
-                        ${this.data.map(d => `
-                            <tr class="${d.status === 'LOW' ? 'table-warning' : d.status === 'OUT' ? 'table-danger' : ''}">
-                                <td>${d.name}</td>
-                                <td>${d.category}</td>
-                                <td class="text-center">${d.stock}</td>
-                                <td class="text-center">${d.minStock}</td>
-                                <td>${d.unit}</td>
-                                <td class="text-end">${this.formatCurrency(d.value)}</td>
-                                <td class="text-center">
-                                    <span class="badge bg-${d.status === 'LOW' ? 'warning' : d.status === 'OUT' ? 'danger' : 'success'}">${d.status}</span>
-                                </td>
-                            </tr>
-                        `).join('')}
+                        ${this.data.map(d => {
+                            const statusClass = d.status === 'LOW' ? 'table-warning' : d.status === 'OUT' ? 'table-danger' : '';
+                            return `
+                                <tr class="${statusClass}">
+                                    <td>${d.name}</td>
+                                    <td>${d.category}</td>
+                                    <td class="text-center">${d.stock}</td>
+                                    <td class="text-center">${d.minStock}</td>
+                                    <td>${d.unit}</td>
+                                    <td class="text-end">${this.formatCurrency(d.value)}</td>
+                                    <td class="text-center">
+                                        <span class="badge bg-${d.status === 'LOW' ? 'warning' : d.status === 'OUT' ? 'danger' : 'success'}">${d.status}</span>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('')}
                     </tbody>
                 </table>
             </div>
@@ -454,9 +673,40 @@ export class Reports {
     }
 
     renderCustomerReport() {
+        const insights = this.businessInsights;
+
+        let insightsHtml = '';
+        if (insights.totalRevenue !== undefined) {
+            const totalRev = this.data.reduce((sum, d) => sum + Number(d.totalSpent || d.revenue || 0) || 0, 0);
+            const avgBasket = insights.avgTransaction || 0;
+            insightsHtml = `
+                <div class="report-insights">
+                    <div class="summary-card">
+                        <div class="summary-card-header">
+                            <span class="summary-card-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2v4H3V3zm4 0h2v4H7V3zm4 0h2v4H11V3zm4 0h2v4h-15V3zm2-4v2h14v-2H5zm4 8v2h12v-2H9zm2-4v2h6v-2H13zm0 4v2h4v-2H15zm-6 8v2h2v-2h-2zm6 8v2h2v-2h-2zm2-4v2h2v-2h-2zm6 8h2v4h-2V11zm4 0h2v4h-2V11zm2-4v2h2v-2h-2zm6-4v2h2v-2h-2zm4 8h2v4h-2V13z"/></svg>
+                            </span>
+                            <strong>Insights Pelanggan</strong>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(totalRev)}</div>
+                                <div>Total Pendapatan Pelanggan</div>
+                            </div>
+                            <div>
+                                <div class="text-primary small">${this.formatCurrency(avgBasket)}</div>
+                                <div>Rata-rata Belanja</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         return `
+            ${insightsHtml}
             <div class="table-responsive">
-                <table class="table">
+                <table class="table table-reports">
                     <thead>
                         <tr>
                             <th>Pelanggan</th>
@@ -512,9 +762,45 @@ export class Reports {
     }
 
     renderProfitReport() {
+        const insights = this.businessInsights;
+
+        let insightsHtml = '';
+        if (insights.totalRevenue !== undefined && insights.totalRevenue > 0) {
+            const totalRev = this.data.reduce((sum, d) => sum + Number(d.revenue || 0) || 0, 0);
+            const totalProfit = insights.totalProfit || 0;
+            const margin = totalRev > 0 ? (totalProfit / totalRev * 100) : 0;
+            insightsHtml = `
+                <div class="report-insights">
+                    <div class="summary-card">
+                        <div class="summary-card-header">
+                            <span class="summary-card-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2v4H3V3zm4 0h2v4H7V3zm4 0h2v4H11V3zm4 0h2v4h-15V3zm2-4v2h14v-2H5zm4 8v2h12v-2H9zm2-4v2h6v-2H13zm0 4v2h4v-2H15zm-6 8v2h2v-2h-2zm6 8v2h2v-2h-2zm2-4v2h2v-2h-2zm6 8h2v4h-2V11zm4 0h2v4h-2V11zm2-4v2h2v-2h-2zm6-4v2h2v-2h-2zm4 8h2v4h-2V13z"/></svg>
+                            </span>
+                            <strong>Laporan Laba Rugi</strong>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(totalRev)}</div>
+                                <div>Total Pendapatan</div>
+                            </div>
+                            <div>
+                                <div class="text-success small">${this.formatCurrency(totalProfit)}</div>
+                                <div>Total Laba Bersih</div>
+                            </div>
+                        </div>
+                        <div class="mt-3">
+                            <div class="text-muted text-xs">Margin Laba:</div>
+                            <div class="text-${margin >= 20 ? 'success' : margin >= 10 ? 'warning' : 'danger'} font-bold">${margin}%</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         return `
+            ${insightsHtml}
             <div class="table-responsive">
-                <table class="table">
+                <table class="table table-reports">
                     <thead>
                         <tr>
                             <th>Periode</th>
@@ -528,7 +814,7 @@ export class Reports {
                     </thead>
                     <tbody>
                         ${this.data.map(d => `
-                            <tr>
+                            <tr class="${d.margin >= 20 ? 'table-success' : d.margin >= 10 ? 'table-warning' : 'table-danger'}">
                                 <td>${new Date(d.period).toLocaleDateString('id-ID')}</td>
                                 <td class="text-end">${this.formatCurrency(d.revenue)}</td>
                                 <td class="text-end">${this.formatCurrency(d.cogs)}</td>
@@ -545,9 +831,40 @@ export class Reports {
     }
 
     renderShiftReport() {
+        const insights = this.businessInsights;
+
+        let insightsHtml = '';
+        if (insights.totalRevenue !== undefined && insights.totalRevenue > 0) {
+            const totalRev = this.data.reduce((sum, d) => sum + Number(d.sales || 0) || 0, 0);
+            const totalSales = this.data.reduce((sum, d) => sum + Number(d.transactions || 0) || 0, 0);
+            insightsHtml = `
+                <div class="report-insights">
+                    <div class="summary-card">
+                        <div class="summary-card-header">
+                            <span class="summary-card-icon">
+                                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h2v4H3V3zm4 0h2v4H7V3zm4 0h2v4H11V3zm4 0h2v4h-15V3zm2-4v2h14v-2H5zm4 8v2h12v-2H9zm2-4v2h6v-2H13zm0 4v2h4v-2H15zm-6 8v2h2v-2h-2zm6 8v2h2v-2h-2zm2-4v2h2v-2h-2zm6 8h2v4h-2V11zm4 0h2v4h-2V11zm2-4v2h2v-2h-2zm6-4v2h2v-2h-2zm4 8h2v4h-2V13z"/></svg>
+                            </span>
+                            <strong>Laporan Shift</strong>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <div class="text-xs text-muted">${this.formatCurrency(totalRev)}</div>
+                                <div>Total Penjualan Shift</div>
+                            </div>
+                            <div>
+                                <div class="text-primary small">${totalSales}</div>
+                                <div>Total Transaksi</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         return `
+            ${insightsHtml}
             <div class="table-responsive">
-                <table class="table">
+                <table class="table table-reports">
                     <thead>
                         <tr>
                             <th>Shift</th>
@@ -558,23 +875,8 @@ export class Reports {
                             <th class="text-center">Transaksi</th>
                             <th class="text-end">Kasir</th>
                             <th class="text-end">Diharapkan</th>
-                            <th class="text-end">Selisih</th>
+                            <th class="text-end ${this.data.some(d => d.variance !== 0) ? 'text-danger' : 'text-success'}">${this.formatCurrency(this.data.reduce((sum, d) => sum + d.variance || 0, 0))}</th>
                         </tr>
-                    </thead>
-                    <tbody>
-                        ${this.data.map(d => `
-                            <tr>
-                                <td>${d.shift}</td>
-                                <td>${d.user}</td>
-                                <td>${d.opened}</td>
-                                <td>${d.closed}</td>
-                                <td class="text-end">${this.formatCurrency(d.sales)}</td>
-                                <td class="text-center">${d.transactions}</td>
-                                <td class="text-end">${this.formatCurrency(d.cash)}</td>
-                                <td class="text-end">${this.formatCurrency(d.expectedCash)}</td>
-                                <td class="text-end ${d.variance === 0 ? 'text-success' : 'text-danger'}">${this.formatCurrency(d.variance)}</td>
-                            </tr>
-                        `).join('')}
                     </tbody>
                 </table>
             </div>
