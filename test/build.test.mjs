@@ -14,6 +14,16 @@ test('production build check passes (static assets, modules, manifest, vercel ro
     assert.match(result.stdout, /Build check OK/);
 });
 
+test('service worker serves assets network-first, versions caches and refreshes stale clients', () => {
+    const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    assert.match(sw, /const CACHE_NAME = 'xynra-v1\.2\.0'/);
+    assert.match(sw, /networkFirstAsset/);
+    assert.match(sw, /STATIC_ASSET_PATHS\.has\(url\.pathname\)/);
+    assert.doesNotMatch(sw, /STATIC_ASSETS\.some\(asset => url\.pathname === asset \|\| url\.pathname\.startsWith\(asset\)\)/);
+    assert.match(sw, /self\.clients\.claim\(\)/);
+    assert.match(sw, /client\.navigate\(client\.url\)/);
+});
+
 test('deployed page shell uses relative static assets and SPA fallback config', () => {
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.match(html, /<script type="module" src="js\/main\.js"><\/script>/);

@@ -221,9 +221,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // Service Worker Registration
 if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloadingForNewWorker = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // Only auto-reload pages that were already controlled by an older worker.
+        if (!hadController || reloadingForNewWorker) return;
+        reloadingForNewWorker = true;
+        window.location.reload();
+    });
+
     window.addEventListener('load', () => {
         const swUrl = new URL('sw.js', window.location.href).href;
-        navigator.serviceWorker.register(swUrl)
+        navigator.serviceWorker.register(swUrl, { updateViaCache: 'none' })
             .then(registration => {
                 console.log('SW registered:', registration.scope);
             })

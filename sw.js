@@ -3,10 +3,10 @@
  * Provides offline support and caching
  */
 
-const CACHE_NAME = 'xynra-v1.1.1';
-const STATIC_CACHE = 'xynra-static-v1.1.1';
-const DYNAMIC_CACHE = 'xynra-dynamic-v1.1.1';
-const API_CACHE = 'xynra-api-v1.1.1';
+const CACHE_NAME = 'xynra-v1.2.0';
+const STATIC_CACHE = 'xynra-static-v1.2.0';
+const DYNAMIC_CACHE = 'xynra-dynamic-v1.2.0';
+const API_CACHE = 'xynra-api-v1.2.0';
 
 // Root is resolved from the service worker scope so the app works both
 // when served at the domain root (Vercel project root) and under /xynra/.
@@ -50,6 +50,8 @@ const STATIC_ASSETS = [
     `${BASE_PATH}/js/sync-manager.js`
 ];
 
+const STATIC_ASSET_PATHS = new Set(STATIC_ASSETS.filter(asset => !asset.endsWith('/')));
+
 // Cache strategies
 const CACHE_STRATEGIES = {
     // Cache first, then network
@@ -88,6 +90,49 @@ const CACHE_STRATEGIES = {
         }
     },
 
+    // Network first for JS/CSS shell assets, falling back to cache offline.
+    networkFirstAsset: async (request, cacheName) => {
+        const cache = await caches.open(cacheName);
+        try {
+            const networkResponse = await fetch(request);
+            if (networkResponse.ok) {
+                cache.put(request, networkResponse.clone());
+            }
+            return networkResponse;
+        } catch (error) {
+            const cachedResponse = await cache.match(request);
+            if (cachedResponse) return cachedResponse;
+            return new Response('Offline', {
+                status: 503,
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+            });
+        }
+    },
+
+    // Network first for navigations; offline falls back to the cached app shell.
+    navigation: async (request) => {
+        try {
+            const networkResponse = await fetch(request);
+            if (networkResponse.ok) {
+                const cache = await caches.open(DYNAMIC_CACHE);
+                cache.put(request, networkResponse.clone());
+            }
+            return networkResponse;
+        } catch (error) {
+            const dynamicCache = await caches.open(DYNAMIC_CACHE);
+            const cached = await dynamicCache.match(request);
+            if (cached) return cached;
+            const staticCache = await caches.open(STATIC_CACHE);
+            return (await staticCache.match(`${BASE_PATH}/index.html`))
+                || (await staticCache.match(`${BASE_PATH}/`))
+                || (await staticCache.match(`${BASE_PATH}/offline.html`))
+                || new Response('Offline', {
+                    status: 503,
+                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                });
+        }
+    },
+
     // Stale while revalidate
     staleWhileRevalidate: async (request, cacheName) => {
         const cache = await caches.open(cacheName);
@@ -114,17 +159,23 @@ self.addEventListener('install', event => {
     );
 });
 
-// Activate event - clean up old caches
+// Activate event - clean up old caches and refresh stale clients after upgrades
 self.addEventListener('activate', event => {
-    event.waitUntil(
-        caches.keys().then(cacheNames => {
-            return Promise.all(
-                cacheNames
-                    .filter(name => name.startsWith('xynra-') && name !== STATIC_CACHE && name !== DYNAMIC_CACHE && name !== API_CACHE)
-                    .map(name => caches.delete(name))
-            );
-        }).then(() => self.clients.claim())
-    );
+    event.waitUntil((async () => {
+        const cacheNames = await caches.keys();
+        const oldCaches = cacheNames.filter(name =>
+            name.startsWith('xynra-') && name !== STATIC_CACHE && name !== DYNAMIC_CACHE && name !== API_CACHE
+        );
+        await Promise.all(oldCaches.map(name => caches.delete(name)));
+        await self.clients.claim();
+
+        // Returning visitors may still be running JS cached by an older SW
+        // version. Reload their windows once so they pick up the new assets.
+        if (oldCaches.length > 0) {
+            const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+            await Promise.all(clientList.map(client => client.navigate(client.url).catch(() => null)));
+        }
+    })());
 });
 
 // Fetch event - handle requests
@@ -156,20 +207,21 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // Static assets - cache first
-    if (STATIC_ASSETS.some(asset => url.pathname === asset || url.pathname.startsWith(asset))) {
-        event.respondWith(CACHE_STRATEGIES.cacheFirst(request, STATIC_CACHE));
+    // Navigations (HTML documents) - always try network first so new
+    // deployments are picked up immediately; offline uses the cached shell.
+    if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {
+        event.respondWith(CACHE_STRATEGIES.navigation(request));
         return;
     }
 
-    // HTML pages - stale while revalidate
-    if (request.headers.get('accept')?.includes('text/html')) {
-        event.respondWith(CACHE_STRATEGIES.staleWhileRevalidate(request, DYNAMIC_CACHE));
+    // Static assets - network first with cache fallback (offline support)
+    if (STATIC_ASSET_PATHS.has(url.pathname)) {
+        event.respondWith(CACHE_STRATEGIES.networkFirstAsset(request, STATIC_CACHE));
         return;
     }
 
-    // Other assets (images, fonts, etc.) - cache first
-    event.respondWith(CACHE_STRATEGIES.cacheFirst(request, DYNAMIC_CACHE));
+    // Other assets (images, fonts, etc.) - stale while revalidate
+    event.respondWith(CACHE_STRATEGIES.staleWhileRevalidate(request, DYNAMIC_CACHE));
 });
 
 // Background sync for queued mutations
