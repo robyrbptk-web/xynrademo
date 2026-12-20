@@ -44,6 +44,13 @@ test('third-party dependencies never block app startup', () => {
     assert.ok(hideIdx > 0 && offlineIdx > hideIdx, 'offline init must run after loading screen hide is scheduled');
 });
 
+test('brand logo asset stays lightweight for fast first paint', () => {
+    const logo = path.join(ROOT, 'assets', 'logo-xynra.png');
+    assert.ok(fs.existsSync(logo), 'assets/logo-xynra.png must exist');
+    const { size } = fs.statSync(logo);
+    assert.ok(size < 100 * 1024, `logo-xynra.png should stay under 100KB, got ${size} bytes`);
+});
+
 test('deployed page shell uses relative static assets and SPA fallback config', () => {
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.match(html, /<script type="module" src="js\/main\.js"><\/script>/);
