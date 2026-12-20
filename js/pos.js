@@ -1,11 +1,12 @@
 // XYNRA SYSTEM - POS Module
 export class POS {
-    constructor(state, api, ui, notification, modal) {
+    constructor(state, api, ui, notification, modal, receiptService = null) {
         this.state = state;
         this.api = api;
         this.ui = ui;
         this.notification = notification;
         this.modal = modal;
+        this.receiptService = receiptService;
         this.currentProduct = null;
         this.products = [];
         this.categories = [];
@@ -27,11 +28,27 @@ export class POS {
         this._scrollHandler = null;
     }
 
+    get receipt() {
+        return this.receiptService || this.app?.modules?.receipt || null;
+    }
+
     async init(app) {
         this.app = app;
         this.bindEvents();
         await this.loadData();
+        this.updatePrintButtonState();
         this.loaded = true;
+    }
+
+    updatePrintButtonState() {
+        const printBtn = document.getElementById('print-receipt');
+        if (!printBtn) return;
+        const disabled = !!this.receipt?.isDisabled?.();
+        printBtn.disabled = disabled;
+        printBtn.setAttribute('aria-disabled', String(disabled));
+        printBtn.title = disabled
+            ? 'Pencetakan struk dinonaktifkan di Pengaturan Struk'
+            : 'Cetak struk (F7)';
     }
 
     destroy() {
@@ -840,9 +857,21 @@ export class POS {
         this.updateCheckoutState();
         try {
             await this.api.createTransaction(transaction);
+            // Transaction is safely saved first; notification/receipt handling
+            // below must never lose it or block the next customer.
+            const existing = this.state.get('transactions');
+            const history = Array.isArray(existing) ? [...existing] : [];
+            if (!history.some(t => t && t.id === transaction.id)) history.push(transaction);
+            this.state.set('transactions', history.slice(-200));
             this.state.set('pos.lastTransaction', transaction);
-            this.notification.success('Transaksi berhasil!');
-            this.printReceipt(transaction);
+            this.notification.saleCompleted(transaction);
+            try {
+                const receipt = this.receipt;
+                if (receipt) receipt.handleAfterSale(transaction);
+            } catch (receiptError) {
+                console.warn('Receipt handling failed:', receiptError);
+                this.notification.warning('Struk belum tercetak', 'Transaksi tersimpan dan dapat dicetak ulang dari Riwayat Transaksi.');
+            }
             this.clearCart();
         } catch (error) {
             console.error('Payment error:', error);
@@ -854,58 +883,11 @@ export class POS {
     }
 
     printReceipt(transaction = null) {
-        const t = transaction || this.getLastTransaction();
-        if (!t) return;
-
-        const receiptWindow = window.open('', '_blank');
-        if (!receiptWindow || !receiptWindow.document) {
-            this.notification.warning('Popup struk diblokir browser');
-            return;
+        const receipt = this.receipt;
+        if (receipt) {
+            return receipt.manualPrint(transaction || this.getLastTransaction());
         }
-        const business = this.state.get('business') || { name: 'XYNRA SYSTEM', address: '', phone: '' };
-        
-        receiptWindow.document.write(`
-            <html>
-            <head>
-                <title>Struk - ${t.id}</title>
-                <style>
-                    body { font-family: monospace; width: 300px; margin: 0; padding: 20px; font-size: 12px; }
-                    .center { text-align: center; }
-                    .line { border-bottom: 1px dashed #000; margin: 5px 0; }
-                    .row { display: flex; justify-content: space-between; }
-                    .bold { font-weight: bold; }
-                    .item { display: flex; justify-content: space-between; margin: 2px 0; }
-                </style>
-            </head>
-            <body onload="window.print(); window.close();">
-                <div class="center">
-                    <h3>${business.name}</h3>
-                    <div>${business.address || ''}</div>
-                    <div>${business.phone || ''}</div>
-                </div>
-                <div class="line"></div>
-                <div class="row"><span>No:</span><span>${t.id}</span></div>
-                <div class="row"><span>Tanggal:</span><span>${new Date(t.date).toLocaleString('id-ID')}</span></div>
-                <div class="row"><span>Kasir:</span><span>${t.user?.name || t.user?.username || 'Kasir'}</span></div>
-                ${t.customer ? `<div class="row"><span>Pelanggan:</span><span>${t.customer.name}</span></div>` : ''}
-                <div class="line"></div>
-                ${(t.items || []).map(item => `
-                    <div class="item"><span>${item.name} x${item.qty}</span><span>${this.formatCurrency(item.price * item.qty)}</span></div>
-                `).join('')}
-                <div class="line"></div>
-                <div class="row"><span>Subtotal</span><span>${this.formatCurrency(t.subtotal)}</span></div>
-                ${t.discountAmount > 0 ? `<div class="row"><span>Diskon (${t.discount?.type === 'percent' ? (t.discount?.value || 0) + '%' : this.formatCurrency(t.discount?.value || 0)})</span><span>-${this.formatCurrency(t.discountAmount)}</span></div>` : ''}
-                <div class="row"><span>Pajak (${t.taxRate}%)</span><span>${this.formatCurrency(t.tax)}</span></div>
-                <div class="row bold"><span>TOTAL</span><span>${this.formatCurrency(t.total)}</span></div>
-                <div class="line"></div>
-                <div class="row"><span>Bayar (${t.paymentMethod})</span><span>${this.formatCurrency(t.paid)}</span></div>
-                <div class="row"><span>Kembalian</span><span>${this.formatCurrency(t.change)}</span></div>
-                <div class="line"></div>
-                <div class="center">Terima kasih atas kunjungan Anda!</div>
-            </body>
-            </html>
-        `);
-        receiptWindow.document.close();
+        return null;
     }
 
     getLastTransaction() {

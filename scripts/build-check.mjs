@@ -72,6 +72,8 @@ const requiredFiles = [
     'js/business-types.js',
     'js/export.js',
     'js/pos.js',
+    'js/receipt.js',
+    'js/transactions.js',
     'js/dashboard.js',
     'js/inventory.js',
     'js/reports.js',

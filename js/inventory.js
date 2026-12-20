@@ -691,7 +691,8 @@ export class Inventory {
         } else {
             document.getElementById('product-id').value = '';
             document.getElementById('product-stock').value = 0;
-            document.getElementById('product-min-stock').value = 5;
+            const threshold = Number(this.state.get('settings.lowStockThreshold'));
+            document.getElementById('product-min-stock').value = Number.isFinite(threshold) ? threshold : 5;
         }
 
         this.renderCategoryOptions();

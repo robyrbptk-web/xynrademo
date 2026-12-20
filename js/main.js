@@ -21,6 +21,8 @@ import { Export } from './export.js';
 import { KeyboardShortcuts } from './keyboard.js';
 import { Theme } from './theme.js';
 import { BusinessTypes } from './business-types.js';
+import { ReceiptService } from './receipt.js';
+import { Transactions } from './transactions.js';
 import * as OfflineDB from './offline-db.js';
 import { SyncManager } from './sync-manager.js';
 
@@ -84,12 +86,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateLoading(80, 'Menyiapkan routing...');
 
         // Initialize feature modules
-        const pos = new POS(state, api, ui, notification, modal);
+        const receipt = new ReceiptService(state, api, ui, notification);
+        const pos = new POS(state, api, ui, notification, modal, receipt);
         const dashboard = new Dashboard(state, api, ui, notification);
         const inventory = new Inventory(state, api, ui, notification, modal);
         const reports = new Reports(state, api, ui, notification, modal);
-        const settings = new Settings(state, api, ui, notification, modal);
+        const settings = new Settings(state, api, ui, notification, modal, receipt);
         const stockOpname = new StockOpname(state, api, ui, notification, modal);
+        const transactions = new Transactions(state, api, ui, notification, modal, receipt);
         const exportModule = new Export(state, api, ui, notification);
         const keyboard = new KeyboardShortcuts(state, ui, pos, dashboard);
         const businessTypes = new BusinessTypes(state, ui);
@@ -104,12 +108,14 @@ document.addEventListener('DOMContentLoaded', async () => {
             modal,
             ui,
             router,
+            receipt,
             pos,
             dashboard,
             inventory,
             reports,
             settings,
             stockOpname,
+            transactions,
             export: exportModule,
             keyboard,
             businessTypes

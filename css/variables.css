@@ -29,6 +29,13 @@
     --color-accent-800: #6b21a8;
     --color-accent-900: #581c87;
 
+    /* Red Brand Accent */
+    --color-brand-red: #dc2626;
+    --color-brand-red-dark: #b91c1c;
+    --color-brand-red-light: #f87171;
+    --color-brand-red-soft: rgba(220, 38, 38, 0.1);
+    --color-brand-red-border: rgba(220, 38, 38, 0.28);
+
     /* Status Colors */
     --color-success-50: #f0fdf4;
     --color-success-100: #dcfce7;
@@ -143,6 +150,12 @@
             --color-border-focus: #2dd4bf;
             --color-border-error: #f87171;
 
+            --color-brand-red: #f87171;
+            --color-brand-red-dark: #ef4444;
+            --color-brand-red-light: #fca5a5;
+            --color-brand-red-soft: rgba(248, 113, 113, 0.14);
+            --color-brand-red-border: rgba(248, 113, 113, 0.32);
+
             --color-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
             --color-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
             --color-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.4), 0 4px 6px -4px rgba(0, 0, 0, 0.3);
@@ -176,6 +189,12 @@
         --color-border-focus: #0d9488;
         --color-border-error: #ef4444;
 
+        --color-brand-red: #dc2626;
+        --color-brand-red-dark: #b91c1c;
+        --color-brand-red-light: #f87171;
+        --color-brand-red-soft: rgba(220, 38, 38, 0.1);
+        --color-brand-red-border: rgba(220, 38, 38, 0.28);
+
         --color-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
         --color-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
         --color-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
@@ -207,6 +226,12 @@
         --color-border-strong: #525252;
         --color-border-focus: #2dd4bf;
         --color-border-error: #f87171;
+
+        --color-brand-red: #f87171;
+        --color-brand-red-dark: #ef4444;
+        --color-brand-red-light: #fca5a5;
+        --color-brand-red-soft: rgba(248, 113, 113, 0.14);
+        --color-brand-red-border: rgba(248, 113, 113, 0.32);
 
         --color-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.3);
         --color-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);

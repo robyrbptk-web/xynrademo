@@ -307,7 +307,7 @@ export class Auth {
                     <div class="login-card">
                         <div class="login-header">
                             <div class="login-logo">
-                                <img src="assets/logo-xynra.png" alt="XYNRA Logo" style="height: 40px; width: 40px; object-fit: contain;">
+                                <img src="assets/logo-xynra.png" alt="XYNRA Logo" class="login-logo-img">
                             </div>
                             <h1>XYNRA SYSTEM</h1>
                             <p class="text-muted">Sistem Kasir Profesional</p>

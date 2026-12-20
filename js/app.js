@@ -49,6 +49,7 @@ export class App {
             'router',
             'keyboard',
             'businessTypes',
+            'receipt',
             'export'
         ];
 
@@ -272,6 +273,7 @@ export class App {
             customers: 'Pelanggan',
             suppliers: 'Supplier',
             reports: 'Laporan Penjualan',
+            transactions: 'Riwayat Transaksi',
             analytics: 'Analitik Bisnis',
             settings: 'Pengaturan',
             users: 'Manajemen User',
@@ -443,6 +445,7 @@ export class App {
             customers: this.modules.inventory,
             suppliers: this.modules.inventory,
             reports: this.modules.reports,
+            transactions: this.modules.transactions,
             analytics: this.modules.reports,
             settings: this.modules.settings,
             users: this.modules.settings,
@@ -584,7 +587,7 @@ export class App {
                 this.goTo('customers');
                 break;
             case 'transaction':
-                this.goTo('reports');
+                this.goTo('transactions');
                 break;
             case 'category':
                 this.goTo('inventory');

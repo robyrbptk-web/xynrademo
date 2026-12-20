@@ -3,6 +3,115 @@
  * Centralized state management with persistence
  */
 
+export const DEFAULT_RECEIPT_CONFIG = {
+    // 'auto' prints right after a sale, 'ask' offers a non-blocking toast
+    // action, 'manual' only prints when the cashier asks for it, and
+    // 'disabled' turns receipt printing off completely.
+    printMode: 'auto',
+    paperSize: '80mm', // '58mm' | '80mm' | 'a4' | 'custom'
+    customWidth: 80, // millimetres, used when paperSize === 'custom'
+    fontSize: 12, // px
+    logoSize: 48, // px
+    margin: 4, // mm
+    alignment: 'center', // 'left' | 'center' | 'right'
+    copies: 1,
+    headerText: '',
+    footerText: '',
+    printMethod: 'browser', // 'browser' (honest system print dialog) | 'bridge'
+    bridgeUrl: '',
+    printerName: '',
+    fields: {
+        logo: true,
+        storeName: true,
+        address: true,
+        phone: true,
+        email: false,
+        website: false,
+        cashier: true,
+        customer: true,
+        transactionNo: true,
+        dateTime: true,
+        products: true,
+        unitPrice: true,
+        qty: true,
+        subtotal: true,
+        discount: true,
+        tax: true,
+        grandTotal: true,
+        paymentMethod: true,
+        cashPaid: true,
+        change: true,
+        footer: true
+    }
+};
+
+export const RECEIPT_PRINT_MODES = ['auto', 'ask', 'manual', 'disabled'];
+export const RECEIPT_PAPER_SIZES = ['58mm', '80mm', 'a4', 'custom'];
+
+export function normalizeReceiptConfig(input = {}) {
+    const raw = input && typeof input === 'object' ? input : {};
+    const config = {
+        ...DEFAULT_RECEIPT_CONFIG,
+        ...raw,
+        fields: { ...DEFAULT_RECEIPT_CONFIG.fields, ...(raw.fields && typeof raw.fields === 'object' ? raw.fields : {}) }
+    };
+    if (!RECEIPT_PRINT_MODES.includes(config.printMode)) config.printMode = 'auto';
+    if (!RECEIPT_PAPER_SIZES.includes(config.paperSize)) config.paperSize = '80mm';
+    if (!['left', 'center', 'right'].includes(config.alignment)) config.alignment = 'left';
+    if (!['browser', 'bridge'].includes(config.printMethod)) config.printMethod = 'browser';
+    const num = (value, fallback, min, max) => {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.min(max, Math.max(min, n));
+    };
+    config.customWidth = num(config.customWidth, 80, 30, 210);
+    config.fontSize = num(config.fontSize, 12, 8, 20);
+    config.logoSize = num(config.logoSize, 48, 0, 160);
+    config.margin = num(config.margin, 4, 0, 20);
+    config.copies = Math.round(num(config.copies, 1, 1, 5));
+    config.headerText = typeof config.headerText === 'string' ? config.headerText : '';
+    config.footerText = typeof config.footerText === 'string' ? config.footerText : '';
+    config.bridgeUrl = typeof config.bridgeUrl === 'string' ? config.bridgeUrl.trim() : '';
+    config.printerName = typeof config.printerName === 'string' ? config.printerName.trim() : '';
+    // Keep every field boolean so form parsing can never inject strings.
+    for (const key of Object.keys(DEFAULT_RECEIPT_CONFIG.fields)) {
+        config.fields[key] = config.fields[key] !== false;
+    }
+    return config;
+}
+
+export function createDefaultSettings() {
+    const settings = {
+        theme: 'system',
+        language: 'id',
+        autoPrint: true,
+        soundEnabled: true,
+        notificationsEnabled: true,
+        lowStockThreshold: 10,
+        decimalPlaces: 2,
+        roundPrices: false,
+        backupEnabled: true,
+        backupInterval: 24,
+        receipt: normalizeReceiptConfig(DEFAULT_RECEIPT_CONFIG)
+    };
+    settings.autoPrint = settings.receipt.printMode === 'auto';
+    return settings;
+}
+
+export function normalizeSettings(input = {}) {
+    const raw = input && typeof input === 'object' ? input : {};
+    const defaults = createDefaultSettings();
+    const settings = { ...defaults, ...raw };
+    // Older saved settings only had `autoPrint`. Keep that preference when no
+    // receipt config exists yet; otherwise the receipt config is authoritative.
+    if (!raw.receipt && typeof raw.autoPrint === 'boolean') {
+        settings.receipt.printMode = raw.autoPrint ? 'auto' : 'manual';
+    }
+    settings.receipt = normalizeReceiptConfig(settings.receipt);
+    settings.autoPrint = settings.receipt.printMode === 'auto';
+    return settings;
+}
+
 export class StateManager {
     constructor() {
         this.state = new Map();
@@ -14,6 +123,7 @@ export class StateManager {
             'business',
             'settings',
             'cart',
+            'transactions',
             'theme',
             'sidebarCollapsed',
             'lastVisitedPage'
@@ -84,18 +194,7 @@ export class StateManager {
             },
             // No user until auth verifies a session (set by Auth.checkAuth/login)
             user: null,
-            settings: {
-                theme: 'system',
-                language: 'id',
-                autoPrint: false,
-                soundEnabled: true,
-                notificationsEnabled: true,
-                lowStockThreshold: 10,
-                decimalPlaces: 2,
-                roundPrices: false,
-                backupEnabled: true,
-                backupInterval: 24
-            },
+            settings: createDefaultSettings(),
             cart: {
                 items: [],
                 customerId: null,
@@ -103,6 +202,7 @@ export class StateManager {
                 notes: '',
                 heldCarts: []
             },
+            transactions: [],
             theme: 'system',
             sidebarCollapsed: false,
             lastVisitedPage: 'pos'
@@ -113,6 +213,10 @@ export class StateManager {
                 this.state.set(key, value);
             }
         }
+
+        // Merge persisted (possibly older) settings with the current schema so
+        // newly introduced settings such as `receipt` always exist.
+        this.state.set('settings', normalizeSettings(this.state.get('settings')));
     }
 
     setupPersistence() {

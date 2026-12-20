@@ -1,11 +1,19 @@
+import { DEFAULT_RECEIPT_CONFIG, normalizeReceiptConfig } from './state.js';
+import {
+    RECEIPT_FIELD_DEFS,
+    RECEIPT_PRINT_MODE_LABELS,
+    RECEIPT_PAPER_LABELS
+} from './receipt.js';
+
 // XYNRA SYSTEM - Settings Module
 export class Settings {
-    constructor(state, api, ui, notification, modal) {
+    constructor(state, api, ui, notification, modal, receiptService = null) {
         this.state = state;
         this.api = api;
         this.ui = ui;
         this.notification = notification;
         this.modal = modal;
+        this.receiptService = receiptService;
         this.activeTab = 'business';
         this.users = [];
         this.business = {};
@@ -13,6 +21,10 @@ export class Settings {
         this.paymentMethods = [];
         this.printers = [];
         this._loaded = false;
+    }
+
+    get receipt() {
+        return this.receiptService || this.app?.modules?.receipt || null;
     }
 
     async init(app) {
@@ -122,20 +134,36 @@ export class Settings {
         // System
         document.getElementById('clear-cache-btn')?.addEventListener('click', () => this.clearCache());
         document.getElementById('reset-settings-btn')?.addEventListener('click', () => this.resetSettings());
+
+        // Receipt print settings
+        const receiptForm = document.getElementById('receipt-form');
+        receiptForm?.addEventListener('submit', (e) => this.saveReceiptSettings(e));
+        receiptForm?.addEventListener('input', () => this.updateReceiptPreview());
+        receiptForm?.addEventListener('change', () => this.updateReceiptPreview());
+        document.getElementById('receipt-reset-btn')?.addEventListener('click', () => this.resetReceiptSettings());
+        document.getElementById('receipt-test-print-btn')?.addEventListener('click', () => this.testPrintReceipt());
+
+        // POS / Inventory / Appearance settings
+        document.getElementById('pos-settings-form')?.addEventListener('submit', (e) => this.savePosSettings(e));
+        document.getElementById('inventory-settings-form')?.addEventListener('submit', (e) => this.saveInventorySettings(e));
+        document.getElementById('appearance-settings-form')?.addEventListener('submit', (e) => this.saveAppearanceSettings(e));
     }
 
     switchTab(tab) {
         this.activeTab = tab;
         document.querySelectorAll('.settings-tab').forEach(t => {
-            t.classList.toggle('active', t.dataset.tab === tab);
+            const active = t.dataset.tab === tab;
+            t.classList.toggle('active', active);
+            t.setAttribute('aria-current', active ? 'page' : 'false');
         });
         document.querySelectorAll('.settings-panel').forEach(p => {
             p.classList.toggle('active', p.id === `panel-${tab}`);
         });
-        
+
         // Re-render tab content if needed
         if (tab === 'users') this.renderUsersTable();
         if (tab === 'printers') this.renderPrintersTable();
+        if (tab === 'receipt') this.updateReceiptPreview();
     }
 
     renderPrintersTable() {
@@ -440,18 +468,27 @@ export class Settings {
     }
 
     testPrint() {
-        const printWindow = window.open('', '_blank');
-        printWindow.document.write(`
-            <html>
-            <head><title>Test Print</title></head>
-            <body onload="window.print(); window.close();" style="font-family: monospace; padding: 20px; text-align: center;">
-                <h2>XYNRA SYSTEM</h2>
-                <p>Test Print Berhasil</p>
-                <p>${new Date().toLocaleString('id-ID')}</p>
-            </body>
-            </html>
-        `);
-        printWindow.document.close();
+        const receipt = this.receipt;
+        if (!receipt) {
+            this.notification.error('Layanan struk tidak tersedia');
+            return;
+        }
+        const result = receipt.printNow(receipt.createSampleTransaction(), { config: this.getReceiptConfig() });
+        const handle = (res) => {
+            if (!res) return;
+            if (res.ok) {
+                this.notification.success('Test print dikirim ke printer');
+            } else if (res.status === 'disabled') {
+                this.notification.info('Pencetakan struk dinonaktifkan', 'Aktifkan mode cetak di Pengaturan Struk untuk test print.');
+            } else {
+                this.notification.warning('Test print gagal', res.reason || 'Periksa printer atau izin popup browser.');
+            }
+        };
+        if (result && typeof result.then === 'function') {
+            result.then(handle).catch(() => handle({ ok: false, reason: 'Test print gagal dijalankan.' }));
+        } else {
+            handle(result);
+        }
     }
 
     backupData() {
@@ -541,15 +578,529 @@ export class Settings {
         return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(amount);
     }
 
+    // ===== Receipt Settings =====
+    getCurrentPosTaxRate(settings = null) {
+        const source = settings || this.getSettingsSnapshot();
+        if (typeof source.taxRate === 'number' && Number.isFinite(source.taxRate)) return source.taxRate;
+        if (this.posTaxRate && Number.isFinite(this.posTaxRate)) return this.posTaxRate;
+        const rates = this.state.get('business.taxRates');
+        if (Array.isArray(rates) && rates.length) {
+            const def = rates.find(r => r.isDefault) || rates[0];
+            const rate = Number(def.rate);
+            if (Number.isFinite(rate)) return rate;
+        }
+        return 0;
+    }
+
+    getSettingsSnapshot() {
+        const current = this.state.get('settings');
+        return current && typeof current === 'object' ? { ...current } : {};
+    }
+
+    getReceiptConfig() {
+        const settings = this.getSettingsSnapshot();
+        if (this.receipt?.getConfig) return this.receipt.getConfig();
+        return normalizeReceiptConfig(settings.receipt || {});
+    }
+
+    async persistSettings(settings) {
+        try {
+            await this.api.updateSettings(settings);
+        } catch (error) {
+            // Local state already holds the change; keep the UI usable offline.
+            console.warn('Settings API sync failed:', error);
+        }
+    }
+
+    readReceiptFormConfig() {
+        const form = document.getElementById('receipt-form');
+        if (!form) return this.getReceiptConfig();
+        const getValue = (name) => form.elements.namedItem(name)?.value;
+        const fields = {};
+        RECEIPT_FIELD_DEFS.forEach(def => {
+            const input = form.querySelector(`[data-receipt-field="${def.key}"]`);
+            fields[def.key] = !!input?.checked;
+        });
+        const checkedMode = form.querySelector('input[name="printMode"]:checked')?.value;
+        return normalizeReceiptConfig({
+            printMode: checkedMode || 'auto',
+            paperSize: getValue('paperSize') || '80mm',
+            customWidth: Number(getValue('customWidth')) || 80,
+            fontSize: Number(getValue('fontSize')) || 12,
+            logoSize: Number(getValue('logoSize')),
+            margin: Number(getValue('margin')),
+            alignment: getValue('alignment') || 'center',
+            copies: Number(getValue('copies')) || 1,
+            headerText: getValue('headerText') ?? '',
+            footerText: getValue('footerText') ?? '',
+            printMethod: getValue('printMethod') || 'browser',
+            bridgeUrl: getValue('bridgeUrl') ?? '',
+            printerName: getValue('printerName') ?? '',
+            fields
+        });
+    }
+
+    syncReceiptForm(config) {
+        const form = document.getElementById('receipt-form');
+        if (!form) return;
+        form.querySelectorAll('input[name="printMode"]').forEach(input => {
+            input.checked = input.value === config.printMode;
+        });
+        const assign = (name, value) => {
+            const el = form.elements.namedItem(name);
+            if (el && 'value' in el) el.value = value ?? '';
+        };
+        ['paperSize', 'customWidth', 'fontSize', 'logoSize', 'margin', 'alignment', 'copies', 'printMethod', 'bridgeUrl', 'printerName', 'headerText', 'footerText'].forEach(name => {
+            assign(name, config[name]);
+        });
+        RECEIPT_FIELD_DEFS.forEach(def => {
+            const input = form.querySelector(`[data-receipt-field="${def.key}"]`);
+            if (input) input.checked = !!config.fields[def.key];
+        });
+    }
+
+    updateReceiptPreview() {
+        const form = document.getElementById('receipt-form');
+        if (!form) return;
+        const config = this.readReceiptFormConfig();
+
+        form.querySelectorAll('.receipt-mode-option').forEach(option => {
+            const input = option.querySelector('input[name="printMode"]');
+            option.classList.toggle('active', !!input?.checked);
+        });
+        form.querySelectorAll('.receipt-field-toggle').forEach(label => {
+            label.classList.toggle('checked', !!label.querySelector('input')?.checked);
+        });
+
+        const customGroup = document.getElementById('receipt-custom-width-group');
+        if (customGroup) customGroup.style.display = config.paperSize === 'custom' ? '' : 'none';
+        const bridgeFields = document.getElementById('receipt-bridge-fields');
+        if (bridgeFields) bridgeFields.style.display = config.printMethod === 'bridge' ? '' : 'none';
+
+        const preview = document.getElementById('receipt-preview');
+        if (preview) {
+            try {
+                preview.innerHTML = this.receipt?.renderPreview
+                    ? this.receipt.renderPreview(null, { config })
+                    : '<div class="receipt-preview-fallback">Pratinjau struk tidak tersedia.</div>';
+            } catch (error) {
+                console.warn('Receipt preview failed:', error);
+                preview.innerHTML = '<div class="receipt-preview-fallback">Pratinjau struk gagal dimuat.</div>';
+            }
+            preview.classList.toggle('is-disabled', config.printMode === 'disabled');
+        }
+
+        const meta = document.getElementById('receipt-preview-meta');
+        if (meta) {
+            meta.textContent = `${RECEIPT_PAPER_LABELS[config.paperSize] || config.paperSize} · ${config.copies} salinan · ${config.fontSize}px`;
+        }
+        const modeNote = document.getElementById('receipt-mode-note');
+        if (modeNote) {
+            modeNote.textContent = config.printMode === 'disabled'
+                ? 'Pencetakan dinonaktifkan: tombol cetak di POS dan riwayat transaksi akan dinonaktifkan.'
+                : config.printMode === 'auto'
+                    ? 'Auto Print: transaksi disimpan lebih dulu, lalu struk langsung dicetak tanpa modal.'
+                    : config.printMode === 'ask'
+                        ? 'Ask Before Print: transaksi disimpan, lalu muncul notifikasi dengan tombol Cetak Struk.'
+                        : 'Manual Print Only: struk hanya dicetak saat kasir menekan tombol Cetak atau F7.';
+        }
+    }
+
+    async saveReceiptSettings(e) {
+        e.preventDefault();
+        const config = this.readReceiptFormConfig();
+        const settings = this.getSettingsSnapshot();
+        settings.receipt = config;
+        settings.autoPrint = config.printMode === 'auto';
+        this.state.set('settings', settings);
+        this.syncReceiptForm(config);
+        this.updateReceiptPreview();
+
+        await this.persistSettings(settings);
+        this.notification.success('Pengaturan struk disimpan');
+
+        // Keep receipt-dependent UI in sync immediately.
+        this.app?.modules?.pos?.updatePrintButtonState?.();
+        this.app?.modules?.transactions?.syncPrintState?.();
+    }
+
+    resetReceiptSettings() {
+        const defaults = normalizeReceiptConfig({ ...DEFAULT_RECEIPT_CONFIG, fields: { ...DEFAULT_RECEIPT_CONFIG.fields } });
+        this.syncReceiptForm(defaults);
+        this.updateReceiptPreview();
+        this.notification.info('Pengaturan struk dikembalikan ke default', 'Klik Simpan Pengaturan Struk untuk menerapkan.');
+    }
+
+    testPrintReceipt() {
+        const receipt = this.receipt;
+        if (!receipt) {
+            this.notification.error('Layanan struk tidak tersedia');
+            return;
+        }
+        const config = this.readReceiptFormConfig();
+        if (config.printMode === 'disabled') {
+            this.notification.info('Pencetakan struk dinonaktifkan', 'Pilih mode cetak lain untuk mencoba printer.');
+            return;
+        }
+        const sample = receipt.createSampleTransaction();
+        const result = receipt.printNow(sample, { config });
+        const handle = (res) => {
+            if (!res) return;
+            if (res.ok) this.notification.success('Test print dikirim ke printer');
+            else this.notification.warning('Test print gagal', res.reason || 'Periksa printer atau izin popup browser.');
+        };
+        if (result && typeof result.then === 'function') result.then(handle).catch(() => handle({ ok: false }));
+        else handle(result);
+    }
+
+    // ===== POS / Inventory / Appearance Settings =====
+    async savePosSettings(e) {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+        const rawRate = parseFloat(formData.get('taxRate'));
+        const taxRate = Number.isFinite(rawRate) ? Math.min(100, Math.max(0, rawRate)) : 0;
+        const settings = this.getSettingsSnapshot();
+        settings.soundEnabled = formData.get('soundEnabled') === 'on';
+        settings.taxRate = taxRate;
+        this.posTaxRate = taxRate;
+        this.state.set('settings', settings);
+        await this.persistSettings(settings);
+        this.notification.success('Pengaturan POS disimpan');
+        this.app?.modules?.pos?.updateTotals?.();
+    }
+
+    async saveInventorySettings(e) {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+        const rawThreshold = parseInt(formData.get('lowStockThreshold'), 10);
+        const threshold = Number.isFinite(rawThreshold) ? Math.min(9999, Math.max(0, rawThreshold)) : 10;
+        const settings = this.getSettingsSnapshot();
+        settings.lowStockThreshold = threshold;
+        this.state.set('settings', settings);
+        await this.persistSettings(settings);
+        this.notification.success('Pengaturan inventaris disimpan');
+    }
+
+    getCurrentTheme() {
+        try {
+            return this.app?.modules?.theme?.getTheme?.()
+                || localStorage.getItem('xynra_theme')
+                || this.getSettingsSnapshot().theme
+                || 'system';
+        } catch (_) {
+            return this.getSettingsSnapshot().theme || 'system';
+        }
+    }
+
+    async saveAppearanceSettings(e) {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+        const requested = String(formData.get('theme') || 'system');
+        const theme = ['light', 'dark', 'system'].includes(requested) ? requested : 'system';
+        const settings = this.getSettingsSnapshot();
+        settings.theme = theme;
+        this.state.set('settings', settings);
+        if (this.app?.modules?.theme?.setTheme) {
+            this.app.modules.theme.setTheme(theme, true);
+        } else {
+            try { localStorage.setItem('xynra_theme', theme); } catch (_) { /* ignore */ }
+        }
+        await this.persistSettings(settings);
+        this.notification.success('Pengaturan tampilan disimpan');
+    }
+
+    renderReceiptPanel(tab, current) {
+        const modeDescriptions = {
+            auto: 'Cetak langsung setelah transaksi tersimpan, tanpa modal.',
+            ask: 'Simpan transaksi lalu tampilkan notifikasi dengan tombol cetak.',
+            manual: 'Cetak hanya saat tombol Cetak / F7 ditekan.',
+            disabled: 'Nonaktifkan semua aksi cetak struk.'
+        };
+        const previewHtml = this.receipt?.renderPreview
+            ? this.receipt.renderPreview(null, { config: current })
+            : '<div class="receipt-preview-fallback">Pratinjau struk tidak tersedia.</div>';
+        const metaText = `${RECEIPT_PAPER_LABELS[current.paperSize] || current.paperSize} · ${current.copies} salinan · ${current.fontSize}px`;
+
+        return `
+            <div class="settings-panel ${tab === 'receipt' ? 'active' : ''}" id="panel-receipt">
+                <div class="settings-panel-header">
+                    <h2 class="settings-panel-title">Pengaturan Struk</h2>
+                    <p class="settings-panel-description">Atur perilaku cetak, ukuran kertas, konten, dan tata letak struk dengan pratinjau langsung.</p>
+                </div>
+                <form id="receipt-form" class="receipt-form">
+                    <div class="receipt-layout">
+                        <div class="receipt-controls">
+                            <section class="settings-card">
+                                <div class="settings-card-header">
+                                    <h3 class="settings-card-title">Perilaku Cetak</h3>
+                                </div>
+                                <div class="settings-card-body">
+                                    <div class="receipt-mode-grid" role="radiogroup" aria-label="Mode cetak struk">
+                                        ${Object.entries(RECEIPT_PRINT_MODE_LABELS).map(([mode, label]) => `
+                                            <label class="receipt-mode-option ${current.printMode === mode ? 'active' : ''}">
+                                                <input type="radio" name="printMode" value="${mode}" ${current.printMode === mode ? 'checked' : ''}>
+                                                <span class="receipt-mode-copy">
+                                                    <strong>${this.escapeHtml(label)}</strong>
+                                                    <small>${this.escapeHtml(modeDescriptions[mode] || '')}</small>
+                                                </span>
+                                            </label>
+                                        `).join('')}
+                                    </div>
+                                    <p class="receipt-mode-note" id="receipt-mode-note" aria-live="polite"></p>
+                                    <div class="receipt-honesty-note">
+                                        Browser tidak dapat mencetak senyap tanpa dialog sistem. Untuk cetak langsung tanpa dialog, gunakan jembatan printer lokal (ESC/POS / RawBT / QZ Tray) di bawah.
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="receipt-print-method">Metode Cetak</label>
+                                            <select id="receipt-print-method" name="printMethod" class="form-select">
+                                                <option value="browser" ${current.printMethod === 'browser' ? 'selected' : ''}>Dialog cetak browser (default)</option>
+                                                <option value="bridge" ${current.printMethod === 'bridge' ? 'selected' : ''}>Jembatan printer lokal (HTTP)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div id="receipt-bridge-fields" class="form-row" style="display: ${current.printMethod === 'bridge' ? '' : 'none'};">
+                                        <div class="form-group">
+                                            <label for="receipt-bridge-url">URL Jembatan Printer</label>
+                                            <input type="url" id="receipt-bridge-url" name="bridgeUrl" class="form-input" placeholder="http://localhost:9100/print" value="${this.escapeAttr(current.bridgeUrl)}">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="receipt-printer-name">Nama Printer (opsional)</label>
+                                            <input type="text" id="receipt-printer-name" name="printerName" class="form-input" placeholder="Thermal 80mm" value="${this.escapeAttr(current.printerName)}">
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="settings-card">
+                                <div class="settings-card-header">
+                                    <h3 class="settings-card-title">Kertas &amp; Tata Letak</h3>
+                                </div>
+                                <div class="settings-card-body">
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="receipt-paper-size">Ukuran Kertas</label>
+                                            <select id="receipt-paper-size" name="paperSize" class="form-select">
+                                                ${Object.entries(RECEIPT_PAPER_LABELS).map(([size, label]) => `
+                                                    <option value="${size}" ${current.paperSize === size ? 'selected' : ''}>${this.escapeHtml(label)}</option>
+                                                `).join('')}
+                                            </select>
+                                        </div>
+                                        <div class="form-group" id="receipt-custom-width-group" style="display: ${current.paperSize === 'custom' ? '' : 'none'};">
+                                            <label for="receipt-custom-width">Lebar Kustom (mm)</label>
+                                            <input type="number" id="receipt-custom-width" name="customWidth" class="form-input" min="30" max="210" step="1" value="${current.customWidth}">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="receipt-copies">Jumlah Salinan</label>
+                                            <input type="number" id="receipt-copies" name="copies" class="form-input" min="1" max="5" step="1" value="${current.copies}">
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="receipt-font-size">Ukuran Font (px)</label>
+                                            <input type="number" id="receipt-font-size" name="fontSize" class="form-input" min="8" max="20" step="1" value="${current.fontSize}">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="receipt-logo-size">Ukuran Logo (px)</label>
+                                            <input type="number" id="receipt-logo-size" name="logoSize" class="form-input" min="0" max="160" step="1" value="${current.logoSize}">
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="receipt-margin">Margin (mm)</label>
+                                            <input type="number" id="receipt-margin" name="margin" class="form-input" min="0" max="20" step="1" value="${current.margin}">
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <div class="form-group">
+                                            <label for="receipt-alignment">Perataan Teks</label>
+                                            <select id="receipt-alignment" name="alignment" class="form-select">
+                                                <option value="left" ${current.alignment === 'left' ? 'selected' : ''}>Kiri</option>
+                                                <option value="center" ${current.alignment === 'center' ? 'selected' : ''}>Tengah</option>
+                                                <option value="right" ${current.alignment === 'right' ? 'selected' : ''}>Kanan</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="settings-card">
+                                <div class="settings-card-header">
+                                    <h3 class="settings-card-title">Konten Struk</h3>
+                                </div>
+                                <div class="settings-card-body">
+                                    <div class="form-group">
+                                        <label for="receipt-header-text">Catatan Header (opsional)</label>
+                                        <textarea id="receipt-header-text" name="headerText" class="form-input" rows="2" placeholder="${this.escapeAttr(this.business?.receiptHeader || '')}">${this.escapeHtml(current.headerText)}</textarea>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="receipt-footer-text">Catatan Footer (opsional)</label>
+                                        <textarea id="receipt-footer-text" name="footerText" class="form-input" rows="2" placeholder="${this.escapeAttr(this.business?.receiptFooter || '')}">${this.escapeHtml(current.footerText)}</textarea>
+                                    </div>
+                                    <div class="receipt-field-grid" role="group" aria-label="Field struk">
+                                        ${RECEIPT_FIELD_DEFS.map(def => `
+                                            <label class="receipt-field-toggle ${current.fields[def.key] ? 'checked' : ''}">
+                                                <input type="checkbox" data-receipt-field="${def.key}" ${current.fields[def.key] ? 'checked' : ''}>
+                                                <span>${this.escapeHtml(def.label)}</span>
+                                            </label>
+                                        `).join('')}
+                                    </div>
+                                </div>
+                            </section>
+
+                            <div class="form-actions receipt-actions">
+                                <button type="button" class="btn btn-secondary" id="receipt-reset-btn"><i class="icon-refresh"></i> Reset Default</button>
+                                <button type="button" class="btn btn-secondary" id="receipt-test-print-btn"><i class="icon-printer"></i> Test Print</button>
+                                <button type="submit" class="btn btn-primary" id="save-receipt-btn"><i class="icon-save"></i> Simpan Pengaturan Struk</button>
+                            </div>
+                        </div>
+
+                        <aside class="receipt-preview-panel" aria-label="Pratinjau struk">
+                            <div class="receipt-preview-head">
+                                <span class="receipt-preview-title">Pratinjau Langsung</span>
+                                <span class="badge bg-info" id="receipt-preview-meta">${this.escapeHtml(metaText)}</span>
+                            </div>
+                            <div class="receipt-preview-stage ${current.printMode === 'disabled' ? 'is-disabled' : ''}" id="receipt-preview">
+                                ${previewHtml}
+                            </div>
+                            <p class="receipt-preview-note">Pratinjau mengikuti ukuran kertas, margin, font, logo, dan field yang dipilih.</p>
+                        </aside>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
+    renderPosPanel(tab, settings) {
+        const taxRate = this.getCurrentPosTaxRate(settings);
+        return `
+            <div class="settings-panel ${tab === 'pos' ? 'active' : ''}" id="panel-pos">
+                <div class="settings-panel-header">
+                    <h2 class="settings-panel-title">POS</h2>
+                    <p class="settings-panel-description">Preferensi layar kasir dan perhitungan transaksi.</p>
+                </div>
+                <form id="pos-settings-form" class="settings-form">
+                    <section class="settings-card">
+                        <div class="settings-card-header">
+                            <h3 class="settings-card-title">Preferensi Kasir</h3>
+                        </div>
+                        <div class="settings-card-body">
+                            <div class="form-group">
+                                <label class="checkbox-inline" for="pos-sound-enabled">
+                                    <input type="checkbox" id="pos-sound-enabled" name="soundEnabled" ${settings.soundEnabled !== false ? 'checked' : ''}>
+                                    Suara notifikasi
+                                </label>
+                                <p class="form-hint">Memutar bunyi singkat saat notifikasi berhasil atau gagal muncul.</p>
+                            </div>
+                            <div class="form-group">
+                                <label for="pos-tax-rate">Tarif Pajak Bawaan POS (%)</label>
+                                <input type="number" id="pos-tax-rate" name="taxRate" class="form-input" min="0" max="100" step="0.1" value="${taxRate}" style="max-width: 180px;">
+                                <p class="form-hint">Langsung dipakai saat menghitung pajak transaksi POS. Isi 0 bila harga sudah termasuk pajak.</p>
+                            </div>
+                        </div>
+                    </section>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary" id="save-pos-settings-btn"><i class="icon-save"></i> Simpan Pengaturan POS</button>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
+    renderInventoryPanel(tab, settings) {
+        const threshold = Number.isFinite(Number(settings.lowStockThreshold)) ? Number(settings.lowStockThreshold) : 10;
+        return `
+            <div class="settings-panel ${tab === 'inventory' ? 'active' : ''}" id="panel-inventory">
+                <div class="settings-panel-header">
+                    <h2 class="settings-panel-title">Inventaris</h2>
+                    <p class="settings-panel-description">Default stok minimum dan akses cepat ke pemeriksaan stok fisik.</p>
+                </div>
+                <form id="inventory-settings-form" class="settings-form">
+                    <section class="settings-card">
+                        <div class="settings-card-header">
+                            <h3 class="settings-card-title">Ambang Stok</h3>
+                        </div>
+                        <div class="settings-card-body">
+                            <div class="form-group">
+                                <label for="inventory-low-stock-threshold">Ambang Stok Menipis Default</label>
+                                <input type="number" id="inventory-low-stock-threshold" name="lowStockThreshold" class="form-input" min="0" max="9999" step="1" value="${threshold}" style="max-width: 180px;">
+                                <p class="form-hint">Dipakai sebagai nilai Min Stok awal saat menambah produk baru. Produk lama tetap memakai Min Stok masing-masing.</p>
+                            </div>
+                        </div>
+                    </section>
+                    <div class="form-actions">
+                        <a href="#/stock-opname" class="btn btn-secondary"><i class="icon-check"></i> Buka Stock Opname</a>
+                        <button type="submit" class="btn btn-primary" id="save-inventory-settings-btn"><i class="icon-save"></i> Simpan Pengaturan Inventaris</button>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
+    renderAppearancePanel(tab) {
+        const currentTheme = this.getCurrentTheme();
+        return `
+            <div class="settings-panel ${tab === 'appearance' ? 'active' : ''}" id="panel-appearance">
+                <div class="settings-panel-header">
+                    <h2 class="settings-panel-title">Tampilan</h2>
+                    <p class="settings-panel-description">Sesuaikan tema antarmuka untuk kenyamanan kerja kasir dan admin.</p>
+                </div>
+                <form id="appearance-settings-form" class="settings-form">
+                    <section class="settings-card">
+                        <div class="settings-card-header">
+                            <h3 class="settings-card-title">Tema Antarmuka</h3>
+                        </div>
+                        <div class="settings-card-body">
+                            <div class="form-group">
+                                <label for="appearance-theme">Pilih Tema</label>
+                                <select id="appearance-theme" name="theme" class="form-select" style="max-width: 260px;">
+                                    <option value="system" ${currentTheme === 'system' ? 'selected' : ''}>Ikuti Sistem</option>
+                                    <option value="light" ${currentTheme === 'light' ? 'selected' : ''}>Terang</option>
+                                    <option value="dark" ${currentTheme === 'dark' ? 'selected' : ''}>Gelap</option>
+                                </select>
+                                <p class="form-hint">Tema diterapkan langsung setelah disimpan dan diingat di perangkat ini.</p>
+                            </div>
+                        </div>
+                    </section>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary" id="save-appearance-settings-btn"><i class="icon-save"></i> Simpan Pengaturan Tampilan</button>
+                    </div>
+                </form>
+            </div>
+        `;
+    }
+
     async render(params, state) {
-        const allowedTabs = ['business', 'tax', 'payments', 'users', 'printers', 'backup', 'system', 'profile'];
+        const allowedTabs = ['business', 'tax', 'payments', 'users', 'printers', 'backup', 'system', 'profile', 'pos', 'receipt', 'inventory', 'appearance'];
         let tab = params.tab || 'business';
         if (!allowedTabs.includes(tab)) tab = 'business';
         this.activeTab = tab;
 
         if (!this._loaded) await this.loadData();
+        const settings = this.getSettingsSnapshot();
+        const receiptConfig = this.getReceiptConfig();
         const currentUser = this.state.getUser?.() || {};
         const profileName = currentUser.name || currentUser.username || 'Pengguna';
+        const navItems = [
+            { title: 'Umum', items: [{ tab: 'business', icon: 'icon-building', label: 'Bisnis' }] },
+            { title: 'POS', items: [
+                { tab: 'pos', icon: 'icon-shopping-cart', label: 'Perilaku POS' },
+                { tab: 'printers', icon: 'icon-printer', label: 'Printer' }
+            ] },
+            { title: 'Struk', items: [{ tab: 'receipt', icon: 'icon-file-text', label: 'Pengaturan Struk' }] },
+            { title: 'Inventaris', items: [{ tab: 'inventory', icon: 'icon-package', label: 'Stok & Opname' }] },
+            { title: 'Pembayaran', items: [
+                { tab: 'payments', icon: 'icon-credit-card', label: 'Metode Pembayaran' },
+                { tab: 'tax', icon: 'icon-percent', label: 'Pajak' }
+            ] },
+            { title: 'Pengguna & Keamanan', items: [
+                { tab: 'users', icon: 'icon-users', label: 'Pengguna' },
+                { tab: 'profile', icon: 'icon-user', label: 'Profil Saya' }
+            ] },
+            { title: 'Tampilan', items: [{ tab: 'appearance', icon: 'icon-eye', label: 'Tema Antarmuka' }] },
+            { title: 'Data & Sistem', items: [
+                { tab: 'backup', icon: 'icon-database', label: 'Backup & Restore' },
+                { tab: 'system', icon: 'icon-cog', label: 'Sistem' }
+            ] }
+        ];
 
         return `
             <div class="settings-page">
@@ -558,20 +1109,28 @@ export class Settings {
                 </div>
 
                 <div class="settings-layout">
-                    <nav class="settings-sidebar">
-                        <ul class="settings-nav">
-                            <li><button class="settings-tab ${tab === 'business' ? 'active' : ''}" data-tab="business"><i class="icon-building"></i> Bisnis</button></li>
-                            <li><button class="settings-tab ${tab === 'tax' ? 'active' : ''}" data-tab="tax"><i class="icon-percent"></i> Pajak</button></li>
-                            <li><button class="settings-tab ${tab === 'payments' ? 'active' : ''}" data-tab="payments"><i class="icon-credit-card"></i> Pembayaran</button></li>
-                            <li><button class="settings-tab ${tab === 'users' ? 'active' : ''}" data-tab="users"><i class="icon-users"></i> Pengguna</button></li>
-                            <li><button class="settings-tab ${tab === 'printers' ? 'active' : ''}" data-tab="printers"><i class="icon-printer"></i> Printer</button></li>
-                            <li><button class="settings-tab ${tab === 'backup' ? 'active' : ''}" data-tab="backup"><i class="icon-database"></i> Backup</button></li>
-                            <li><button class="settings-tab ${tab === 'system' ? 'active' : ''}" data-tab="system"><i class="icon-cog"></i> Sistem</button></li>
-                            <li><button class="settings-tab ${tab === 'profile' ? 'active' : ''}" data-tab="profile"><i class="icon-user"></i> Profil</button></li>
-                        </ul>
+                    <nav class="settings-sidebar" aria-label="Kategori pengaturan">
+                        <div class="settings-nav">
+                            ${navItems.map(group => `
+                                <div class="settings-nav-section">
+                                    <div class="settings-nav-section-title">${group.title}</div>
+                                    ${group.items.map(item => `
+                                        <button type="button" class="settings-tab ${tab === item.tab ? 'active' : ''}" data-tab="${item.tab}" aria-current="${tab === item.tab ? 'page' : 'false'}">
+                                            <i class="${item.icon}"></i>
+                                            <span>${item.label}</span>
+                                        </button>
+                                    `).join('')}
+                                </div>
+                            `).join('')}
+                        </div>
                     </nav>
 
                     <div class="settings-content">
+                        ${this.renderPosPanel(tab, settings)}
+                        ${this.renderReceiptPanel(tab, receiptConfig)}
+                        ${this.renderInventoryPanel(tab, settings)}
+                        ${this.renderAppearancePanel(tab)}
+
                         <!-- Business Panel -->
                         <div class="settings-panel ${tab === 'business' ? 'active' : ''}" id="panel-business">
                             <form id="business-form" class="settings-form">

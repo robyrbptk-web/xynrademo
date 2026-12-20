@@ -57,7 +57,7 @@ export class Notification {
             message = title;
             title = defaultTitles[type] || '';
         }
-        const { duration = 5000, sound = true, persistent = false, action } = options;
+        const { duration = 5000, sound = true, persistent = false, action, tag, browser, ...rest } = options;
 
         // Play sound
         if (sound && this.app.modules.state.get('settings.soundEnabled') !== false) {
@@ -65,12 +65,15 @@ export class Notification {
         }
 
         // Show browser notification if permitted
-        if (this.permission === 'granted' && (options.browser || persistent)) {
-            this.showBrowserNotification(title, message, options);
+        if (this.permission === 'granted' && (browser || persistent)) {
+            this.showBrowserNotification(title, message, { ...rest, action, tag, persistent, sound });
         }
 
-        // Show in-app toast
-        return this.app.modules.ui.showToast(type, title, message, persistent ? 0 : duration);
+        // Show small, non-blocking in-app toast (action/tag forwarded).
+        return this.app.modules.ui.showToast(type, title, message, persistent ? 0 : duration, {
+            action,
+            tag
+        });
     }
 
     showBrowserNotification(title, message, options = {}) {
@@ -83,10 +86,13 @@ export class Notification {
             silent: !options.sound
         });
 
-        if (options.action) {
+        const actionHandler = typeof options.action === 'function'
+            ? options.action
+            : options.action?.onClick;
+        if (actionHandler) {
             notification.onclick = () => {
                 window.focus();
-                options.action();
+                actionHandler();
                 notification.close();
             };
         }
@@ -127,7 +133,16 @@ export class Notification {
         return this.success(
             'Penjualan Berhasil',
             `Transaksi #${transaction.id.slice(-6).toUpperCase()} - ${this.app.modules.ui.formatCurrency(transaction.total)}`,
-            { tag: `sale-${transaction.id}`, action: () => this.app.modules.reports.viewTransaction(transaction.id) }
+            {
+                tag: `sale-${transaction.id}`,
+                action: {
+                    label: 'Lihat',
+                    onClick: () => {
+                        if (this.app.goTo) this.app.goTo('transactions');
+                        else this.app.navigateTo('transactions');
+                    }
+                }
+            }
         );
     }
 

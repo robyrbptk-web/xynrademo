@@ -90,16 +90,19 @@
         width: 100%;
     }
 
-    /* Toasts */
+    /* Toasts: compact top strip, inset from safe areas */
     .toast-container {
-        top: calc(var(--header-height) + var(--space-2));
+        top: calc(var(--header-height) + var(--space-2) + env(safe-area-inset-top, 0px));
         right: var(--space-2);
         left: var(--space-2);
+        width: auto;
         max-width: none;
+        align-items: stretch;
     }
 
     .toast {
-        min-width: 0;
+        width: 100%;
+        padding: 9px 10px;
     }
 
     /* Search Results */

@@ -9,6 +9,8 @@ export class UI {
         this.notification = notification;
         this.modal = modal;
         this.components = new Map();
+        this.activeToasts = [];
+        this.maxToasts = 3;
     }
 
     async init(app) {
@@ -45,13 +47,39 @@ export class UI {
     }
 
     // ===== Toast Notifications =====
-    showToast(type, title, message, duration = 5000) {
+    // Small, non-blocking and self-dismissing. At most 3 toasts are visible at
+    // once, identical tags are de-duplicated, and every toast can be closed
+    // manually. No ordinary notification ever opens a modal.
+    showToast(type, title, message, duration = 5000, options = {}) {
         const container = document.getElementById('toast-container');
-        if (!container) return;
+        if (!container) return null;
+
+        if (duration === undefined || duration === null) duration = 5000;
+        if (duration <= 0) duration = 0;
+
+        const opts = options && typeof options === 'object' ? options : {};
+        const action = typeof opts.action === 'function'
+            ? { label: opts.actionLabel || 'Lihat', onClick: opts.action }
+            : (opts.action && typeof opts.action === 'object' && typeof opts.action.onClick === 'function' ? opts.action : null);
+
+        const key = opts.tag || opts.key || null;
+        if (key) {
+            // Replace an existing toast with the same tag instead of stacking duplicates.
+            const duplicate = this.activeToasts.find(entry => entry.key === key && entry.el?.isConnected);
+            if (duplicate) this.removeToastImmediate(duplicate.el);
+        }
+
+        // Keep the queue short: evict the oldest toast before adding a fourth.
+        const live = [...container.querySelectorAll('.toast:not(.removing)')];
+        while (live.length >= this.maxToasts) {
+            const oldest = live.shift();
+            if (oldest) this.removeToastImmediate(oldest);
+        }
 
         const toast = document.createElement('div');
-        toast.className = `toast ${type}`;
-        toast.style.setProperty('--toast-duration', `${duration}ms`);
+        toast.className = `toast ${type}${duration === 0 ? ' persistent' : ''}`;
+        if (key) toast.dataset.tag = key;
+        if (duration > 0) toast.style.setProperty('--toast-duration', `${duration}ms`);
 
         const icons = {
             success: '<svg viewBox="0 0 24 24" width="24" height="24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
@@ -61,33 +89,83 @@ export class UI {
         };
 
         toast.innerHTML = `
-            <div class="toast-icon">${icons[type] || icons.info}</div>
+            <div class="toast-icon" aria-hidden="true">${icons[type] || icons.info}</div>
             <div class="toast-content">
                 <div class="toast-title">${this.escapeHtml(title)}</div>
                 ${message ? `<div class="toast-message">${this.escapeHtml(message)}</div>` : ''}
+                ${action ? `<button type="button" class="toast-action">${this.escapeHtml(action.label || 'Lihat')}</button>` : ''}
             </div>
-            <button class="toast-close" aria-label="Tutup">
-                <svg viewBox="0 0 24 24" width="18" height="18"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            <button type="button" class="toast-close" aria-label="Tutup notifikasi">
+                <svg viewBox="0 0 24 24" width="16" height="16"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
-            <div class="toast-progress"></div>
+            ${duration > 0 ? '<div class="toast-progress"></div>' : ''}
         `;
 
         const closeBtn = toast.querySelector('.toast-close');
-        closeBtn.addEventListener('click', () => this.removeToast(toast));
+        closeBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.removeToast(toast);
+        });
+
+        const actionBtn = toast.querySelector('.toast-action');
+        if (actionBtn && action) {
+            actionBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.removeToast(toast);
+                try {
+                    const result = action.onClick();
+                    if (result && typeof result.catch === 'function') {
+                        result.catch(err => console.warn('Toast action failed:', err));
+                    }
+                } catch (err) {
+                    console.warn('Toast action failed:', err);
+                }
+            });
+        }
 
         container.appendChild(toast);
+        const entry = { el: toast, key, timer: null };
+        this.activeToasts.push(entry);
 
-        // Auto remove (duration <= 0 means persistent)
+        // Auto remove (duration <= 0 means persistent until manually closed).
         if (duration > 0) {
-            setTimeout(() => this.removeToast(toast), duration);
+            entry.timer = setTimeout(() => this.removeToast(toast), duration);
         }
+
+        // Pause the timer while the user is reading/hovering the toast.
+        toast.addEventListener('mouseenter', () => {
+            if (entry.timer) {
+                clearTimeout(entry.timer);
+                entry.timer = null;
+            }
+        });
+        toast.addEventListener('mouseleave', () => {
+            if (duration > 0 && !entry.timer && !toast._removed) {
+                const remaining = key ? 2500 : 2500;
+                entry.timer = setTimeout(() => this.removeToast(toast), remaining);
+            }
+        });
 
         return toast;
     }
 
+    removeToastImmediate(toast) {
+        if (!toast) return;
+        const entry = this.activeToasts.find(item => item.el === toast);
+        if (entry?.timer) clearTimeout(entry.timer);
+        toast._removed = true;
+        this.activeToasts = this.activeToasts.filter(item => item.el !== toast);
+        toast.remove();
+    }
+
     removeToast(toast) {
+        if (!toast || toast._removed) return;
+        toast._removed = true;
+        const entry = this.activeToasts.find(item => item.el === toast);
+        if (entry?.timer) clearTimeout(entry.timer);
+        this.activeToasts = this.activeToasts.filter(item => item.el !== toast);
         toast.classList.add('removing');
-        setTimeout(() => toast.remove(), 300);
+        setTimeout(() => toast.remove(), 260);
     }
 
     success(title, message, duration) {

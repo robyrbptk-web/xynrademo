@@ -1122,6 +1122,25 @@
     background-color: var(--color-border-light);
 }
 
+/* ===== Page Header Accent ===== */
+.page-header h1,
+.page-header h2 {
+    position: relative;
+    padding-left: 14px;
+}
+
+.page-header h1::before,
+.page-header h2::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0.14em;
+    bottom: 0.14em;
+    width: 4px;
+    border-radius: var(--radius-full);
+    background: linear-gradient(180deg, var(--color-brand-red), var(--color-brand-red-light));
+}
+
 /* ===== Login Page ===== */
 .login-page {
     min-height: 100vh;
@@ -1141,11 +1160,23 @@
 }
 
 .login-card {
+    position: relative;
     background: var(--color-bg-primary);
     border-radius: var(--radius-xl);
     box-shadow: var(--color-shadow-xl);
     border: 1px solid var(--color-border-light);
     overflow: hidden;
+}
+
+.login-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: linear-gradient(90deg, var(--color-brand-red-dark), var(--color-brand-red) 45%, var(--color-brand-red-light));
+    z-index: 1;
 }
 
 .login-header {
@@ -1155,18 +1186,20 @@
 }
 
 .login-logo {
-    width: 80px;
-    height: 80px;
+    width: 96px;
+    height: 96px;
     margin: 0 auto var(--space-4);
-    border-radius: var(--radius-lg);
-    background: linear-gradient(135deg, var(--color-primary-500), var(--color-accent-500));
+    background: transparent;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: var(--font-size-3xl);
-    font-weight: var(--font-weight-bold);
-    color: white;
-    font-family: var(--font-family-mono);
+}
+
+.login-logo-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
 }
 
 .login-header h1 {

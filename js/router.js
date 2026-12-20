@@ -75,6 +75,13 @@ export class Router {
             layout: 'default'
         });
 
+        this.routes.set('transactions', {
+            path: 'transactions',
+            title: 'Riwayat Transaksi',
+            roles: ['owner', 'admin', 'manager'],
+            layout: 'default'
+        });
+
         this.routes.set('reports', {
             path: 'reports',
             title: 'Laporan Penjualan',
