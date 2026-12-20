@@ -629,7 +629,7 @@ tr:nth-child(even) td {
     }
 
     toExcel(data, filename) {
-        return this.exportToExcel([{ name: 'Data', data }], filename + '.xls');
+        return this.exportToExcel(data, filename + '.xls');
     }
 
     toPDF(data, filename, title) {

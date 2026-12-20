@@ -52,6 +52,11 @@ export class Notification {
     }
 
     show(type, title, message, options = {}) {
+        const defaultTitles = { success: 'Berhasil', error: 'Gagal', warning: 'Peringatan', info: 'Informasi' };
+        if (message === undefined || message === null) {
+            message = title;
+            title = defaultTitles[type] || '';
+        }
         const { duration = 5000, sound = true, persistent = false, action } = options;
 
         // Play sound

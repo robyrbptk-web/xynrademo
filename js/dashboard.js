@@ -13,7 +13,69 @@ export class Dashboard {
         this.app = app;
         await this.loadData();
         this.bindEvents();
+        this.renderAll();
         this.startAutoRefresh();
+    }
+
+    normalizeStats(raw) {
+        const src = raw && typeof raw === 'object' ? raw : {};
+        const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+        return {
+            todaySales: num(src.todaySales, 0),
+            todayTransactions: num(src.todayTransactions, 0),
+            todayCustomers: num(src.todayCustomers, 0),
+            avgTransaction: num(src.avgTransaction, 0),
+            monthSales: num(src.monthSales, 0),
+            monthGrowth: num(src.monthGrowth, 0),
+            totalProducts: num(src.totalProducts, 0),
+            lowStockCount: num(src.lowStockCount, 0),
+            outOfStockCount: num(src.outOfStockCount, 0)
+        };
+    }
+
+    normalizeSalesData(raw) {
+        if (raw && Array.isArray(raw.labels) && Array.isArray(raw.data)) {
+            return { labels: raw.labels, data: raw.data.map(Number) };
+        }
+        if (Array.isArray(raw) && raw.length > 0) {
+            return {
+                labels: raw.map(d => d.date || d.label || ''),
+                data: raw.map(d => Number(d.revenue ?? d.total ?? d.value ?? 0))
+            };
+        }
+        return this.getMockSalesData();
+    }
+
+    normalizeTopProducts(raw) {
+        if (!Array.isArray(raw) || raw.length === 0) return this.getMockTopProducts();
+        return raw.map(p => ({
+            id: p.id,
+            name: p.name || 'Produk',
+            sold: Number(p.sold ?? p.qty ?? p.quantity ?? 0),
+            revenue: Number(p.revenue ?? p.total ?? 0)
+        }));
+    }
+
+    normalizeLowStock(raw) {
+        if (!Array.isArray(raw)) return this.getMockLowStock();
+        return raw.map(p => ({
+            id: p.id,
+            name: p.name || 'Produk',
+            stock: Number(p.stock ?? 0),
+            minStock: Number(p.minStock ?? 0),
+            unit: p.unit || 'pcs'
+        }));
+    }
+
+    normalizeRecentTransactions(raw) {
+        if (!Array.isArray(raw) || raw.length === 0) return this.getMockTransactions();
+        return raw.map(t => ({
+            id: t.id,
+            time: t.time || (t.created_at ? new Date(t.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-'),
+            customer: t.customer || t.customer_name || 'Walk-in',
+            total: Number(t.total ?? 0),
+            payment: String(t.payment || t.payment_method || 'cash').toLowerCase()
+        }));
     }
 
     async loadData() {
@@ -27,11 +89,11 @@ export class Dashboard {
                 this.api.getRecentTransactions(10)
             ]);
 
-            this.stats = stats || this.getMockStats();
-            this.salesData = salesData || this.getMockSalesData();
-            this.topProducts = topProducts || this.getMockTopProducts();
-            this.lowStock = lowStock || this.getMockLowStock();
-            this.recentTransactions = recentTransactions || this.getMockTransactions();
+            this.stats = this.normalizeStats(stats);
+            this.salesData = this.normalizeSalesData(salesData);
+            this.topProducts = this.normalizeTopProducts(topProducts);
+            this.lowStock = this.normalizeLowStock(lowStock);
+            this.recentTransactions = this.normalizeRecentTransactions(recentTransactions);
         } catch (error) {
             console.error('Error loading dashboard data:', error);
             this.stats = this.getMockStats();
@@ -40,6 +102,14 @@ export class Dashboard {
             this.lowStock = this.getMockLowStock();
             this.recentTransactions = this.getMockTransactions();
         }
+    }
+
+    renderAll() {
+        this.renderStats();
+        this.renderCharts();
+        this.renderTopProducts();
+        this.renderLowStock();
+        this.renderRecentTransactions();
     }
 
     getMockStats() {
@@ -123,7 +193,7 @@ export class Dashboard {
 
     changeDateRange(range) {
         this.currentRange = range;
-        this.loadData().then(() => this.renderCharts());
+        this.loadData().then(() => this.renderAll());
     }
 
     async refresh() {
@@ -146,12 +216,10 @@ export class Dashboard {
     }
 
     startAutoRefresh() {
+        this.stopAutoRefresh();
         this.refreshInterval = setInterval(() => {
             if (document.visibilityState === 'visible') {
-                this.loadData().then(() => {
-                    this.renderStats();
-                    this.renderCharts();
-                });
+                this.loadData().then(() => this.renderAll()).catch((e) => console.warn('Auto refresh failed:', e));
             }
         }, 60000); // Every minute
     }
@@ -165,8 +233,19 @@ export class Dashboard {
 
     destroy() {
         this.stopAutoRefresh();
-        Object.values(this.charts).forEach(chart => chart.destroy());
+        Object.values(this.charts).forEach(chart => {
+            try { chart?.destroy?.(); } catch (_) { /* ignore */ }
+        });
         this.charts = {};
+    }
+
+    cssColor(varName, fallback) {
+        try {
+            const value = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+            return value || fallback;
+        } catch (_) {
+            return fallback;
+        }
     }
 
     renderStats() {
@@ -191,6 +270,19 @@ export class Dashboard {
     }
 
     renderCharts() {
+        if (typeof window !== 'undefined' && typeof window.Chart === 'undefined' && typeof globalThis.Chart === 'undefined') {
+            // Chart.js (CDN) unavailable: keep tables/stats usable and show a hint.
+            document.querySelectorAll('.chart-card').forEach(card => {
+                if (!card.querySelector('.chart-unavailable')) {
+                    const note = document.createElement('div');
+                    note.className = 'chart-unavailable text-muted small';
+                    note.style.padding = 'var(--space-4)';
+                    note.textContent = 'Grafik tidak dapat dimuat (Chart.js tidak tersedia).';
+                    card.appendChild(note);
+                }
+            });
+            return;
+        }
         this.renderSalesChart();
         this.renderCategoryChart();
         this.renderPaymentChart();
@@ -200,8 +292,10 @@ export class Dashboard {
     renderSalesChart() {
         const ctx = document.getElementById('sales-chart');
         if (!ctx) return;
-
+        try {
         if (this.charts.sales) this.charts.sales.destroy();
+        const primary = this.cssColor('--color-primary-500', '#14B8A6');
+        const primaryRgb = this.cssColor('--color-primary-rgb', '20, 184, 166');
 
         this.charts.sales = new Chart(ctx, {
             type: 'line',
@@ -210,8 +304,8 @@ export class Dashboard {
                 datasets: [{
                     label: 'Penjualan Harian',
                     data: this.salesData.data,
-                    borderColor: 'var(--primary)',
-                    backgroundColor: 'rgba(var(--primary-rgb), 0.1)',
+                    borderColor: primary,
+                    backgroundColor: `rgba(${primaryRgb}, 0.1)`,
                     fill: true,
                     tension: 0.4,
                     pointRadius: 4,
@@ -220,6 +314,7 @@ export class Dashboard {
             },
             options: this.getChartOptions('Penjualan 7 Hari Terakhir')
         });
+        } catch (e) { console.warn('Sales chart failed:', e); }
     }
 
     renderCategoryChart() {
@@ -234,8 +329,9 @@ export class Dashboard {
             categories[cat] = (categories[cat] || 0) + p.revenue;
         });
 
+        try {
         if (this.charts.category) this.charts.category.destroy();
-
+        const primary = this.cssColor('--color-primary-500', '#14B8A6');
         this.charts.category = new Chart(ctx, {
             type: 'doughnut',
             data: {
@@ -243,11 +339,11 @@ export class Dashboard {
                 datasets: [{
                     data: Object.values(categories),
                     backgroundColor: [
-                        'var(--primary)',
-                        'var(--secondary)',
-                        'var(--success)',
-                        'var(--warning)',
-                        'var(--info)'
+                        primary,
+                        '#8B5CF6',
+                        '#10B981',
+                        '#F59E0B',
+                        '#3B82F6'
                     ],
                     borderWidth: 0
                 }]
@@ -260,6 +356,7 @@ export class Dashboard {
                 }
             }
         });
+        } catch (e) { console.warn('Category chart failed:', e); }
     }
 
     renderPaymentChart() {
@@ -271,8 +368,9 @@ export class Dashboard {
             if (paymentData[t.payment] !== undefined) paymentData[t.payment] += t.total;
         });
 
+        try {
         if (this.charts.payment) this.charts.payment.destroy();
-
+        const primary = this.cssColor('--color-primary-500', '#14B8A6');
         this.charts.payment = new Chart(ctx, {
             type: 'bar',
             data: {
@@ -280,12 +378,13 @@ export class Dashboard {
                 datasets: [{
                     label: 'Total',
                     data: [paymentData.cash, paymentData.card, paymentData.qris, paymentData.transfer],
-                    backgroundColor: ['var(--success)', 'var(--primary)', 'var(--info)', 'var(--warning)'],
+                    backgroundColor: ['#10B981', primary, '#3B82F6', '#F59E0B'],
                     borderRadius: 6
                 }]
             },
             options: this.getChartOptions('Metode Pembayaran')
         });
+        } catch (e) { console.warn('Payment chart failed:', e); }
     }
 
     renderHourlyChart() {
@@ -295,8 +394,9 @@ export class Dashboard {
         const hours = Array.from({ length: 24 }, (_, i) => `${i}:00`);
         const data = hours.map(() => Math.floor(Math.random() * 2000000));
 
+        try {
         if (this.charts.hourly) this.charts.hourly.destroy();
-
+        const primary = this.cssColor('--color-primary-500', '#14B8A6');
         this.charts.hourly = new Chart(ctx, {
             type: 'bar',
             data: {
@@ -304,7 +404,7 @@ export class Dashboard {
                 datasets: [{
                     label: 'Penjualan per Jam',
                     data,
-                    backgroundColor: 'rgba(var(--primary-rgb), 0.7)',
+                    backgroundColor: primary,
                     borderRadius: 4
                 }]
             },
@@ -316,6 +416,7 @@ export class Dashboard {
                 }
             }
         });
+        } catch (e) { console.warn('Hourly chart failed:', e); }
     }
 
     getChartOptions(title) {
@@ -328,10 +429,19 @@ export class Dashboard {
             },
             scales: {
                 x: { grid: { display: false }, ticks: { maxTicksLimit: 7 } },
-                y: { beginAtZero: true, grid: { color: 'var(--border)' }, ticks: { callback: v => this.formatCurrency(v) } }
+                y: { beginAtZero: true, grid: { color: this.cssColor('--color-border-light', '#E5E7EB') }, ticks: { callback: v => this.formatCurrency(v) } }
             },
             interaction: { intersect: false, mode: 'index' }
         };
+    }
+
+    escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     renderTopProducts() {
@@ -341,8 +451,8 @@ export class Dashboard {
         container.innerHTML = this.topProducts.map((p, i) => `
             <tr>
                 <td>${i + 1}</td>
-                <td>${p.name}</td>
-                <td class="text-center">${p.sold.toLocaleString('id-ID')}</td>
+                <td>${this.escapeHtml(p.name)}</td>
+                <td class="text-center">${Number(p.sold || 0).toLocaleString('id-ID')}</td>
                 <td class="text-end">${this.formatCurrency(p.revenue)}</td>
             </tr>
         `).join('');
@@ -359,9 +469,9 @@ export class Dashboard {
 
         container.innerHTML = this.lowStock.map(p => `
             <tr class="${p.stock === 0 ? 'table-danger' : 'table-warning'}">
-                <td>${p.name}</td>
-                <td class="text-center">${p.stock} ${p.unit}</td>
-                <td class="text-center">${p.minStock} ${p.unit}</td>
+                <td>${this.escapeHtml(p.name)}</td>
+                <td class="text-center">${p.stock} ${this.escapeHtml(p.unit)}</td>
+                <td class="text-center">${p.minStock} ${this.escapeHtml(p.unit)}</td>
                 <td class="text-center">
                     <span class="badge ${p.stock === 0 ? 'bg-danger' : 'bg-warning'}">
                         ${p.stock === 0 ? 'Habis' : 'Rendah'}
@@ -377,11 +487,11 @@ export class Dashboard {
 
         container.innerHTML = this.recentTransactions.map(t => `
             <tr>
-                <td>${t.id}</td>
-                <td>${t.time}</td>
-                <td>${t.customer}</td>
+                <td>${this.escapeHtml(t.id)}</td>
+                <td>${this.escapeHtml(t.time)}</td>
+                <td>${this.escapeHtml(t.customer)}</td>
                 <td class="text-end">${this.formatCurrency(t.total)}</td>
-                <td><span class="badge bg-${this.getPaymentBadgeColor(t.payment)}">${t.payment.toUpperCase()}</span></td>
+                <td><span class="badge bg-${this.getPaymentBadgeColor(t.payment)}">${this.escapeHtml(String(t.payment || '').toUpperCase())}</span></td>
             </tr>
         `).join('');
     }
@@ -406,14 +516,39 @@ export class Dashboard {
         }
     }
 
-    exportSales() {
-        this.app.export.exportSalesReport(this.salesData, this.currentRange || 'week');
-        this.notification.success('Laporan penjualan diekspor');
+    async exportSales() {
+        try {
+            const exporter = this.app?.modules?.export;
+            if (!exporter) throw new Error('Modul export tidak tersedia');
+            const rows = (this.salesData?.labels || []).map((label, i) => ({
+                date: label,
+                transactions: 0,
+                revenue: Number(this.salesData.data?.[i] || 0),
+                avg: 0,
+                cash: 0,
+                card: 0,
+                qris: 0,
+                transfer: 0
+            }));
+            await exporter.exportSalesReport(rows, this.currentRange || 'week');
+            this.notification.success('Laporan penjualan diekspor');
+        } catch (error) {
+            console.error('Export sales failed:', error);
+            this.notification.error('Gagal mengekspor laporan penjualan');
+        }
     }
 
-    exportInventory() {
-        this.app.export.exportInventoryReport(this.app.inventory?.products || []);
-        this.notification.success('Laporan inventaris diekspor');
+    async exportInventory() {
+        try {
+            const exporter = this.app?.modules?.export;
+            if (!exporter) throw new Error('Modul export tidak tersedia');
+            const products = this.app?.modules?.inventory?.products || [];
+            await exporter.exportInventoryReport(products);
+            this.notification.success('Laporan inventaris diekspor');
+        } catch (error) {
+            console.error('Export inventory failed:', error);
+            this.notification.error('Gagal mengekspor laporan inventaris');
+        }
     }
 
     updateEl(id, value) {

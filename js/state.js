@@ -7,9 +7,11 @@ export class StateManager {
     constructor() {
         this.state = new Map();
         this.listeners = new Map();
+        // NOTE: 'user' is intentionally NOT persisted here. Auth owns the
+        // xynra_user session key; persisting state.user would overwrite the
+        // session with "null" after logout (or race with session validation).
         this.persistenceKeys = [
             'business',
-            'user',
             'settings',
             'cart',
             'theme',
@@ -80,14 +82,8 @@ export class StateManager {
                 receiptHeader: 'Terima kasih telah berbelanja',
                 receiptFooter: 'Barang yang sudah dibeli tidak dapat dikembalikan'
             },
-            user: {
-                id: '1',
-                name: 'Owner',
-                email: 'owner@xynra.com',
-                role: 'owner',
-                avatar: null,
-                permissions: ['*']
-            },
+            // No user until auth verifies a session (set by Auth.checkAuth/login)
+            user: null,
             settings: {
                 theme: 'system',
                 language: 'id',

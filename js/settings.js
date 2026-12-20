@@ -8,12 +8,18 @@ export class Settings {
         this.modal = modal;
         this.activeTab = 'business';
         this.users = [];
+        this.business = {};
+        this.taxRates = [];
+        this.paymentMethods = [];
+        this.printers = [];
+        this._loaded = false;
     }
 
     async init(app) {
         this.app = app;
-        await this.loadData();
         this.bindEvents();
+        if (this.activeTab === 'users') this.renderUsersTable();
+        if (this.activeTab === 'printers') this.renderPrintersTable();
     }
 
     async loadData() {
@@ -26,10 +32,13 @@ export class Settings {
                 this.api.getPrinters()
             ]);
             this.business = business || this.getMockBusiness();
-            this.users = users || this.getMockUsers();
-            this.taxRates = taxRates || [{ name: 'PPN', rate: 11, active: true }];
-            this.paymentMethods = paymentMethods || this.getMockPaymentMethods();
-            this.printers = printers || [];
+            this.users = Array.isArray(users) ? users : this.getMockUsers();
+            this.taxRates = Array.isArray(taxRates) ? taxRates : [{ name: 'PPN', rate: 11, active: true }];
+            this.paymentMethods = Array.isArray(paymentMethods) && paymentMethods.length
+                ? paymentMethods.map(m => ({ ...m, active: m.active ?? m.enabled ?? false }))
+                : this.getMockPaymentMethods();
+            this.printers = Array.isArray(printers) ? printers : [];
+            this._loaded = true;
         } catch (error) {
             console.error('Error loading settings:', error);
             this.business = this.getMockBusiness();
@@ -37,6 +46,7 @@ export class Settings {
             this.taxRates = [{ name: 'PPN', rate: 11, active: true }];
             this.paymentMethods = this.getMockPaymentMethods();
             this.printers = [];
+            this._loaded = true;
         }
     }
 
@@ -128,6 +138,40 @@ export class Settings {
         if (tab === 'printers') this.renderPrintersTable();
     }
 
+    renderPrintersTable() {
+        const tbody = document.getElementById('printers-table-body');
+        if (!tbody) return;
+        if (!this.printers.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center">Belum ada printer terkonfigurasi</td></tr>';
+            return;
+        }
+        tbody.innerHTML = this.printers.map(p => `
+            <tr>
+                <td>${p.name || '-'}</td>
+                <td>${p.type || '-'}</td>
+                <td>${p.connection || '-'}</td>
+                <td><span class="badge bg-${p.status === 'online' ? 'success' : 'secondary'}">${p.status || 'offline'}</span></td>
+                <td>
+                    <div class="btn-group">
+                        <button class="btn-icon btn-delete-printer" data-id="${p.id}" title="Hapus"><i class="icon-trash"></i></button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+        tbody.querySelectorAll('.btn-delete-printer').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                try {
+                    await this.api.deletePrinter(btn.dataset.id);
+                    this.printers = this.printers.filter(p => p.id !== btn.dataset.id);
+                    this.renderPrintersTable();
+                    this.notification.success('Printer dihapus');
+                } catch (error) {
+                    this.notification.error('Gagal menghapus printer');
+                }
+            });
+        });
+    }
+
     async saveBusiness(e) {
         e.preventDefault();
         const formData = new FormData(e.target);
@@ -188,16 +232,13 @@ export class Settings {
 
     async saveTaxRates(e) {
         e.preventDefault();
-        const formData = new FormData(e.target);
-        const names = formData.getAll('taxName[]');
-        const rates = formData.getAll('taxRate[]');
-        const actives = formData.getAll('taxActive[]');
-
-        this.taxRates = names.map((name, i) => ({
-            name,
-            rate: parseFloat(rates[i]),
-            active: actives.includes(name) // simplified
-        })).filter(t => t.name);
+        const rows = Array.from(e.target.querySelectorAll('.tax-rate-row'));
+        this.taxRates = rows.map(row => {
+            const name = row.querySelector('input[name="taxName[]"]')?.value.trim();
+            const rate = parseFloat(row.querySelector('input[name="taxRate[]"]')?.value);
+            const active = !!row.querySelector('input[name="taxActive[]"]')?.checked;
+            return { name, rate: Number.isFinite(rate) ? rate : 0, active };
+        }).filter(t => t.name);
 
         try {
             await this.api.updateTaxRates(this.taxRates);
@@ -243,9 +284,10 @@ export class Settings {
         if (user) {
             document.getElementById('user-id').value = user.id;
             document.getElementById('user-username').value = user.username;
-            document.getElementById('user-name').value = user.name;
-            document.getElementById('user-email').value = user.email;
-            document.getElementById('user-role').value = user.role;
+            // Use settings-prefixed ids: the top bar also has #user-name/#user-role.
+            document.getElementById('settings-user-name').value = user.name;
+            document.getElementById('settings-user-email').value = user.email;
+            document.getElementById('settings-user-role').value = user.role;
             document.getElementById('user-active').checked = user.active;
             document.getElementById('user-password').removeAttribute('required');
             document.getElementById('user-password-confirm').removeAttribute('required');
@@ -378,8 +420,18 @@ export class Settings {
     }
 
     openPrinterModal(printerId = null) {
-        // Similar to user modal
-        this.notification.info('Manajemen printer akan segera hadir');
+        this.modal.prompt('Tambah Printer', 'Nama printer', '', async (name) => {
+            if (!name || !name.trim()) return;
+            const printer = { id: `printer-${Date.now()}`, name: name.trim(), type: 'thermal', connection: 'usb', status: 'online' };
+            try {
+                const saved = await this.api.createPrinter(printer);
+                this.printers.push({ ...printer, ...(saved && typeof saved === 'object' ? saved : {}) });
+                this.renderPrintersTable();
+                this.notification.success('Printer ditambahkan');
+            } catch (error) {
+                this.notification.error('Gagal menambah printer');
+            }
+        });
     }
 
     async savePrinter(e) {
@@ -453,14 +505,12 @@ export class Settings {
     }
 
     clearCache() {
-        if ('caches' in window) {
-            caches.keys().then(names => {
-                names.forEach(name => caches.delete(name));
-            });
+        // Only clear cached data - never wipe the auth session or local data.
+        if (typeof caches !== 'undefined' && 'keys' in caches) {
+            caches.keys().then(names => names.forEach(name => caches.delete(name))).catch(() => {});
         }
-        localStorage.clear();
-        sessionStorage.clear();
-        this.notification.success('Cache dibersihkan. Silakan refresh halaman.');
+        this.app?.modules?.api?.clearCache?.();
+        this.notification.success('Cache dibersihkan. Muat ulang halaman untuk memuat data terbaru.');
     }
 
     resetSettings() {
@@ -474,13 +524,32 @@ export class Settings {
         return 'USR' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substr(2, 4).toUpperCase();
     }
 
+    escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    escapeAttr(value) {
+        return this.escapeHtml(value);
+    }
+
     formatCurrency(amount) {
         return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(amount);
     }
 
     async render(params, state) {
-        const tab = params.tab || 'business';
+        const allowedTabs = ['business', 'tax', 'payments', 'users', 'printers', 'backup', 'system', 'profile'];
+        let tab = params.tab || 'business';
+        if (!allowedTabs.includes(tab)) tab = 'business';
         this.activeTab = tab;
+
+        if (!this._loaded) await this.loadData();
+        const currentUser = this.state.getUser?.() || {};
+        const profileName = currentUser.name || currentUser.username || 'Pengguna';
 
         return `
             <div class="settings-page">
@@ -498,6 +567,7 @@ export class Settings {
                             <li><button class="settings-tab ${tab === 'printers' ? 'active' : ''}" data-tab="printers"><i class="icon-printer"></i> Printer</button></li>
                             <li><button class="settings-tab ${tab === 'backup' ? 'active' : ''}" data-tab="backup"><i class="icon-database"></i> Backup</button></li>
                             <li><button class="settings-tab ${tab === 'system' ? 'active' : ''}" data-tab="system"><i class="icon-cog"></i> Sistem</button></li>
+                            <li><button class="settings-tab ${tab === 'profile' ? 'active' : ''}" data-tab="profile"><i class="icon-user"></i> Profil</button></li>
                         </ul>
                     </nav>
 
@@ -509,7 +579,7 @@ export class Settings {
                                 <div class="form-row">
                                     <div class="form-group">
                                         <label>Nama Bisnis *</label>
-                                        <input type="text" name="name" class="form-input" value="${this.business.name}" required>
+                                        <input type="text" name="name" class="form-input" value="${this.escapeAttr(this.business.name)}" required>
                                     </div>
                                     <div class="form-group">
                                         <label>Tipe Bisnis *</label>
@@ -527,43 +597,43 @@ export class Settings {
                                 <div class="form-row">
                                     <div class="form-group">
                                         <label>Alamat</label>
-                                        <textarea name="address" class="form-input" rows="2">${this.business.address}</textarea>
+                                        <textarea name="address" class="form-input" rows="2">${this.escapeHtml(this.business.address)}</textarea>
                                     </div>
                                     <div class="form-group">
                                         <label>Telepon</label>
-                                        <input type="text" name="phone" class="form-input" value="${this.business.phone}">
+                                        <input type="text" name="phone" class="form-input" value="${this.escapeAttr(this.business.phone)}">
                                     </div>
                                 </div>
                                 <div class="form-row">
                                     <div class="form-group">
                                         <label>Email</label>
-                                        <input type="email" name="email" class="form-input" value="${this.business.email}">
+                                        <input type="email" name="email" class="form-input" value="${this.escapeAttr(this.business.email)}">
                                     </div>
                                     <div class="form-group">
                                         <label>Website</label>
-                                        <input type="url" name="website" class="form-input" value="${this.business.website}">
+                                        <input type="url" name="website" class="form-input" value="${this.escapeAttr(this.business.website)}">
                                     </div>
                                 </div>
                                 <div class="form-row">
                                     <div class="form-group">
                                         <label>NPWP</label>
-                                        <input type="text" name="npwp" class="form-input" value="${this.business.npwp}">
+                                        <input type="text" name="npwp" class="form-input" value="${this.escapeAttr(this.business.npwp)}">
                                     </div>
                                     <div class="form-group">
                                         <label>Logo</label>
                                         <input type="file" id="logo-upload" name="logo" class="form-input" accept="image/*">
-                                        <img id="logo-preview" src="${this.business.logo || ''}" alt="Logo" style="max-height: 80px; display: ${this.business.logo ? 'block' : 'none'};">
+                                        <img id="logo-preview" src="${this.escapeAttr(this.business.logo || '')}" alt="Logo" style="max-height: 80px; display: ${this.business.logo ? 'block' : 'none'};">
                                     </div>
                                 </div>
                                 
                                 <h3 class="mt-4">Struk</h3>
                                 <div class="form-group">
                                     <label>Header Struk</label>
-                                    <textarea name="receiptHeader" class="form-input" rows="2">${this.business.receiptHeader}</textarea>
+                                    <textarea name="receiptHeader" class="form-input" rows="2">${this.escapeHtml(this.business.receiptHeader)}</textarea>
                                 </div>
                                 <div class="form-group">
                                     <label>Footer Struk</label>
-                                    <textarea name="receiptFooter" class="form-input" rows="2">${this.business.receiptFooter}</textarea>
+                                    <textarea name="receiptFooter" class="form-input" rows="2">${this.escapeHtml(this.business.receiptFooter)}</textarea>
                                 </div>
                                 
                                 <div class="form-actions">
@@ -582,8 +652,8 @@ export class Settings {
                                 <div id="tax-rates-list">
                                     ${this.taxRates.map((t, i) => `
                                         <div class="tax-rate-row">
-                                            <input type="text" name="taxName[]" class="form-input" placeholder="Nama Pajak" value="${t.name}" required>
-                                            <input type="number" name="taxRate[]" class="form-input" placeholder="Persen (%)" step="0.1" min="0" max="100" value="${t.rate}" required style="width: 100px;">
+                                            <input type="text" name="taxName[]" class="form-input" placeholder="Nama Pajak" value="${this.escapeAttr(t.name)}" required>
+                                            <input type="number" name="taxRate[]" class="form-input" placeholder="Persen (%)" step="0.1" min="0" max="100" value="${this.escapeAttr(t.rate)}" required style="width: 100px;">
                                             <label class="checkbox-inline"><input type="checkbox" name="taxActive[]" ${t.active ? 'checked' : ''}> Aktif</label>
                                             <button type="button" class="btn-icon btn-danger" onclick="this.closest('.tax-rate-row').remove()"><i class="icon-trash"></i></button>
                                         </div>
@@ -603,11 +673,11 @@ export class Settings {
                                     <div class="payment-method-card">
                                         <div class="payment-method-header">
                                             <label class="switch">
-                                                <input type="checkbox" class="payment-method-toggle" data-id="${m.id}" ${m.active ? 'checked' : ''}>
+                                                <input type="checkbox" class="payment-method-toggle" data-id="${this.escapeAttr(m.id)}" ${m.active ? 'checked' : ''}>
                                                 <span class="slider"></span>
                                             </label>
-                                            <span class="payment-method-name">${m.name}</span>
-                                            <button class="btn btn-sm btn-secondary payment-config-btn" data-id="${m.id}">Konfigurasi</button>
+                                            <span class="payment-method-name">${this.escapeHtml(m.name)}</span>
+                                            <button class="btn btn-sm btn-secondary payment-config-btn" data-id="${this.escapeAttr(m.id)}">Konfigurasi</button>
                                         </div>
                                     </div>
                                 `).join('')}
@@ -704,6 +774,34 @@ export class Settings {
                                 </div>
                             </div>
                         </div>
+
+                        <!-- Profile Panel -->
+                        <div class="settings-panel ${tab === 'profile' ? 'active' : ''}" id="panel-profile">
+                            <div class="settings-form">
+                                <h3>Profil Pengguna</h3>
+                                <div class="profile-summary" style="display:flex;align-items:center;gap:var(--space-4);margin-bottom:var(--space-4);">
+                                    <div style="width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--color-primary-100);color:var(--color-primary-600);font-size:24px;font-weight:700;">${this.escapeHtml((profileName || 'U').charAt(0).toUpperCase())}</div>
+                                    <div>
+                                        <div style="font-size:var(--font-size-lg);font-weight:var(--font-weight-semibold);">${this.escapeHtml(profileName)}</div>
+                                        <div class="text-muted small">@${this.escapeHtml(currentUser.username || '-')}</div>
+                                    </div>
+                                </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label>Nama</label>
+                                        <input type="text" class="form-input" value="${this.escapeAttr(currentUser.name || '')}" readonly>
+                                    </div>
+                                    <div class="form-group">
+                                        <label>Peran</label>
+                                        <input type="text" class="form-input" value="${this.escapeAttr(this.getRoleLabel(currentUser.role) || '-')}" readonly>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label>Email</label>
+                                    <input type="email" class="form-input" value="${this.escapeAttr(currentUser.email || '')}" readonly>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -723,17 +821,17 @@ export class Settings {
                                 </div>
                                 <div class="form-group">
                                     <label>Nama Lengkap *</label>
-                                    <input type="text" id="user-name" name="name" class="form-input" required>
+                                    <input type="text" id="settings-user-name" name="name" class="form-input" required>
                                 </div>
                             </div>
                             <div class="form-row">
                                 <div class="form-group">
                                     <label>Email</label>
-                                    <input type="email" id="user-email" name="email" class="form-input">
+                                    <input type="email" id="settings-user-email" name="email" class="form-input">
                                 </div>
                                 <div class="form-group">
                                     <label>Peran *</label>
-                                    <select id="user-role" name="role" class="form-select" required>
+                                    <select id="settings-user-role" name="role" class="form-select" required>
                                         <option value="admin">Administrator</option>
                                         <option value="manager">Manager</option>
                                         <option value="cashier">Kasir</option>

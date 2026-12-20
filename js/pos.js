@@ -18,26 +18,71 @@ export class POS {
         this.paymentMethod = 'cash';
         this.splitBill = { enabled: false, parts: 1 };
         this.holdTransactions = [];
+        this.customers = [];
         this.loaded = false;
+        this._docClickHandler = null;
+        this._docKeyHandler = null;
     }
 
     async init(app) {
         this.app = app;
-        await this.loadData();
         this.bindEvents();
+        await this.loadData();
         this.loaded = true;
+    }
+
+    destroy() {
+        if (this._docClickHandler) {
+            document.removeEventListener('click', this._docClickHandler);
+            this._docClickHandler = null;
+        }
+        if (this._docKeyHandler) {
+            document.removeEventListener('keydown', this._docKeyHandler);
+            this._docKeyHandler = null;
+        }
+    }
+
+    normalizeProduct(p) {
+        const price = Number(p.price ?? p.sellPrice ?? 0);
+        return {
+            ...p,
+            price,
+            sellPrice: Number(p.sellPrice ?? price),
+            cost: Number(p.cost ?? p.purchasePrice ?? 0),
+            stock: Number(p.stock ?? 0)
+        };
+    }
+
+    getTaxRate() {
+        const explicit = this.state.get('settings.taxRate');
+        if (typeof explicit === 'number') return explicit;
+        const rates = this.state.get('business.taxRates');
+        if (Array.isArray(rates) && rates.length) {
+            const def = rates.find(r => r.isDefault) || rates[0];
+            return Number(def.rate) || 0;
+        }
+        return 0;
     }
 
     async loadData() {
         try {
-            // Load products and categories
-            const [products, categories] = await Promise.all([
+            // Load products, categories and customers
+            const [products, categories, customers] = await Promise.all([
                 this.api.getProducts(),
-                this.api.getCategories()
+                this.api.getCategories(),
+                this.api.getCustomers().catch(() => [])
             ]);
             
-            this.products = products || this.getMockProducts();
-            this.categories = categories || this.getMockCategories();
+            this.products = Array.isArray(products) && products.length
+                ? products.map(p => this.normalizeProduct(p))
+                : this.getMockProducts().map(p => this.normalizeProduct(p));
+            this.categories = Array.isArray(categories) && categories.length
+                ? categories.filter(c => c && (c.id === 'all' || c.name !== 'Semua'))
+                : this.getMockCategories();
+            if (!this.categories.some(c => c.id === 'all')) {
+                this.categories.unshift({ id: 'all', name: 'Semua' });
+            }
+            this.customers = Array.isArray(customers) ? customers : [];
             this.filteredProducts = [...this.products];
             
             // Load cart from state
@@ -47,16 +92,35 @@ export class POS {
             
             this.renderProducts();
             this.renderCategories();
+            this.renderCustomerOptions();
             this.renderCart();
             this.updateTotals();
         } catch (error) {
             console.error('Error loading POS data:', error);
-            this.products = this.getMockProducts();
+            this.products = this.getMockProducts().map(p => this.normalizeProduct(p));
             this.categories = this.getMockCategories();
             this.filteredProducts = [...this.products];
             this.renderProducts();
             this.renderCategories();
+            this.renderCustomerOptions();
         }
+    }
+
+    renderCustomerOptions() {
+        const select = document.getElementById('customer-select');
+        if (!select) return;
+        const current = this.customer?.id || '';
+        select.innerHTML = '<option value="">-- Pilih Pelanggan --</option>' +
+            this.customers.map(c => `<option value="${this.escapeHtml(c.id)}" ${String(c.id) === String(current) ? 'selected' : ''}>${this.escapeHtml(c.name)}</option>`).join('');
+    }
+
+    escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     getMockProducts() {
@@ -99,24 +163,27 @@ export class POS {
         }
 
         // Cart actions
-        document.addEventListener('click', (e) => {
-            if (e.target.closest('.cart-item-remove')) {
-                const id = e.target.closest('.cart-item-remove').dataset.id;
-                this.removeFromCart(id);
-            }
-            if (e.target.closest('.cart-item-qty-minus')) {
-                const id = e.target.closest('.cart-item-qty-minus').dataset.id;
-                this.updateCartQty(id, -1);
-            }
-            if (e.target.closest('.cart-item-qty-plus')) {
-                const id = e.target.closest('.cart-item-qty-plus').dataset.id;
-                this.updateCartQty(id, 1);
-            }
-            if (e.target.closest('.cart-item-price')) {
-                const id = e.target.closest('.cart-item-price').dataset.id;
-                this.editItemPrice(id);
-            }
-        });
+        if (!this._docClickHandler) {
+            this._docClickHandler = (e) => {
+                if (e.target.closest('.cart-item-remove')) {
+                    const id = e.target.closest('.cart-item-remove').dataset.id;
+                    this.removeFromCart(id);
+                }
+                if (e.target.closest('.cart-item-qty-minus')) {
+                    const id = e.target.closest('.cart-item-qty-minus').dataset.id;
+                    this.updateCartQty(id, -1);
+                }
+                if (e.target.closest('.cart-item-qty-plus')) {
+                    const id = e.target.closest('.cart-item-qty-plus').dataset.id;
+                    this.updateCartQty(id, 1);
+                }
+                if (e.target.closest('.cart-item-price')) {
+                    const id = e.target.closest('.cart-item-price').dataset.id;
+                    this.editItemPrice(id);
+                }
+            };
+            document.addEventListener('click', this._docClickHandler);
+        }
 
         // Payment method
         document.querySelectorAll('input[name="payment-method"]').forEach(radio => {
@@ -138,6 +205,14 @@ export class POS {
             customerSelect.addEventListener('change', (e) => this.selectCustomer(e.target.value));
         }
 
+        // Cash received -> change preview
+        const cashReceived = document.getElementById('cash-received');
+        if (cashReceived) {
+            cashReceived.addEventListener('input', (e) => {
+                this.updateChange(parseFloat(e.target.value) || 0);
+            });
+        }
+
         // Action buttons
         const holdBtn = document.getElementById('hold-transaction');
         const recallBtn = document.getElementById('recall-transaction');
@@ -154,7 +229,10 @@ export class POS {
         if (printBtn) printBtn.addEventListener('click', () => this.printReceipt());
 
         // Keyboard shortcuts
-        document.addEventListener('keydown', (e) => this.handleKeyboard(e));
+        if (!this._docKeyHandler) {
+            this._docKeyHandler = (e) => this.handleKeyboard(e);
+            document.addEventListener('keydown', this._docKeyHandler);
+        }
     }
 
     handleSearch(query) {
@@ -166,7 +244,8 @@ export class POS {
         const product = this.products.find(p => p.barcode === barcode);
         if (product) {
             this.addToCart(product);
-            document.getElementById('barcode-input').value = '';
+            const barcodeEl = document.getElementById('barcode-input');
+        if (barcodeEl) barcodeEl.value = '';
             this.notification.success(`Ditambahkan: ${product.name}`);
         } else {
             this.notification.error('Produk tidak ditemukan');
@@ -217,10 +296,10 @@ export class POS {
         }
 
         container.innerHTML = this.filteredProducts.map(product => `
-            <div class="product-card" data-id="${product.id}" data-barcode="${product.barcode || ''}">
-                <div class="product-name">${product.name}</div>
+            <div class="product-card" data-id="${this.escapeHtml(product.id)}" data-barcode="${this.escapeHtml(product.barcode || '')}">
+                <div class="product-name">${this.escapeHtml(product.name)}</div>
                 <div class="product-price">${this.formatCurrency(product.price)}</div>
-                <div class="product-stock ${product.stock <= 10 ? 'low' : ''}">Stok: ${product.stock} ${product.unit}</div>
+                <div class="product-stock ${product.stock <= 10 ? 'low' : ''}">Stok: ${Number(product.stock) || 0} ${this.escapeHtml(product.unit || '')}</div>
             </div>
         `).join('');
 
@@ -314,8 +393,8 @@ export class POS {
         container.innerHTML = this.cart.map(item => `
             <div class="cart-item">
                 <div class="cart-item-info">
-                    <div class="cart-item-name">${item.name}</div>
-                    <div class="cart-item-unit">${this.formatCurrency(item.price)} x ${item.qty} ${item.unit}</div>
+                    <div class="cart-item-name">${this.escapeHtml(item.name)}</div>
+                    <div class="cart-item-unit">${this.formatCurrency(item.price)} x ${item.qty} ${this.escapeHtml(item.unit || '')}</div>
                 </div>
                 <div class="cart-item-actions">
                     <button class="btn-icon cart-item-qty-minus" data-id="${item.id}">−</button>
@@ -338,7 +417,7 @@ export class POS {
             discountAmount = this.discount.value;
         }
         
-        const taxRate = this.state.get('settings.taxRate') || 0;
+        const taxRate = this.getTaxRate();
         const taxableAmount = subtotal - discountAmount;
         const tax = taxableAmount * (taxRate / 100);
         const total = taxableAmount + tax;
@@ -350,13 +429,17 @@ export class POS {
         
         // Update payment amount
         this.updateEl('payment-amount', this.formatCurrency(total));
-        this.updateChange(0);
+        this.updateChange(0, total);
     }
 
-    updateChange(paid) {
-        const totalText = document.getElementById('grand-total')?.textContent || '0';
-        const total = parseFloat(totalText.replace(/[^\d.-]/g, '')) || 0;
-        const change = paid - total;
+    updateChange(paid, totalValue = null) {
+        let total = totalValue;
+        if (total === null) {
+            const totalText = document.getElementById('grand-total')?.textContent || '0';
+            const normalized = totalText.replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+            total = parseFloat(normalized) || 0;
+        }
+        const change = (Number(paid) || 0) - (Number(total) || 0);
         this.updateEl('change-amount', this.formatCurrency(Math.max(0, change)));
     }
 
@@ -410,7 +493,7 @@ export class POS {
         if (this.discount.type === 'percent') discountAmount = subtotal * (this.discount.value / 100);
         else if (this.discount.type === 'amount') discountAmount = this.discount.value;
         
-        const taxRate = this.state.get('settings.taxRate') || 0;
+        const taxRate = this.getTaxRate();
         const taxableAmount = subtotal - discountAmount;
         const tax = taxableAmount * (taxRate / 100);
         const total = taxableAmount + tax;
@@ -462,6 +545,7 @@ export class POS {
 
         try {
             await this.api.createTransaction(transaction);
+            this.state.set('pos.lastTransaction', transaction);
             this.notification.success('Transaksi berhasil!');
             this.printReceipt(transaction);
             this.clearCart();
@@ -476,6 +560,10 @@ export class POS {
         if (!t) return;
 
         const receiptWindow = window.open('', '_blank');
+        if (!receiptWindow || !receiptWindow.document) {
+            this.notification.warning('Popup struk diblokir browser');
+            return;
+        }
         const business = this.state.get('business') || { name: 'XYNRA SYSTEM', address: '', phone: '' };
         
         receiptWindow.document.write(`
@@ -500,15 +588,15 @@ export class POS {
                 <div class="line"></div>
                 <div class="row"><span>No:</span><span>${t.id}</span></div>
                 <div class="row"><span>Tanggal:</span><span>${new Date(t.date).toLocaleString('id-ID')}</span></div>
-                <div class="row"><span>Kasir:</span><span>${t.user.name}</span></div>
+                <div class="row"><span>Kasir:</span><span>${t.user?.name || t.user?.username || 'Kasir'}</span></div>
                 ${t.customer ? `<div class="row"><span>Pelanggan:</span><span>${t.customer.name}</span></div>` : ''}
                 <div class="line"></div>
-                ${t.items.map(item => `
+                ${(t.items || []).map(item => `
                     <div class="item"><span>${item.name} x${item.qty}</span><span>${this.formatCurrency(item.price * item.qty)}</span></div>
                 `).join('')}
                 <div class="line"></div>
                 <div class="row"><span>Subtotal</span><span>${this.formatCurrency(t.subtotal)}</span></div>
-                ${t.discountAmount > 0 ? `<div class="row"><span>Diskon (${t.discount.type === 'percent' ? t.discount.value + '%' : this.formatCurrency(t.discount.value)})</span><span>-${this.formatCurrency(t.discountAmount)}</span></div>` : ''}
+                ${t.discountAmount > 0 ? `<div class="row"><span>Diskon (${t.discount?.type === 'percent' ? (t.discount?.value || 0) + '%' : this.formatCurrency(t.discount?.value || 0)})</span><span>-${this.formatCurrency(t.discountAmount)}</span></div>` : ''}
                 <div class="row"><span>Pajak (${t.taxRate}%)</span><span>${this.formatCurrency(t.tax)}</span></div>
                 <div class="row bold"><span>TOTAL</span><span>${this.formatCurrency(t.total)}</span></div>
                 <div class="line"></div>
@@ -523,8 +611,10 @@ export class POS {
     }
 
     getLastTransaction() {
+        const last = this.state.get('pos.lastTransaction');
+        if (last) return last;
         const transactions = this.state.get('transactions') || [];
-        return transactions[transactions.length - 1] || null;
+        return Array.isArray(transactions) && transactions.length ? transactions[transactions.length - 1] : null;
     }
 
     holdTransaction() {
@@ -598,10 +688,14 @@ export class POS {
         this.saveCart();
         this.state.set('pos.customer', null);
         this.state.set('pos.discount', this.discount);
-        document.getElementById('customer-select').value = '';
-        document.getElementById('discount-type').value = 'none';
-        document.getElementById('discount-value').value = '';
-        document.querySelector('input[name="payment-method"][value="cash"]').checked = true;
+        const customerSelect = document.getElementById('customer-select');
+        if (customerSelect) customerSelect.value = '';
+        const discountType = document.getElementById('discount-type');
+        const discountValue = document.getElementById('discount-value');
+        if (discountType) discountType.value = 'none';
+        if (discountValue) discountValue.value = '';
+        const cashRadio = document.querySelector('input[name="payment-method"][value="cash"]');
+        if (cashRadio) cashRadio.checked = true;
         this.updatePaymentUI();
         this.renderCart();
         this.updateTotals();
@@ -613,8 +707,10 @@ export class POS {
     }
 
     renderDiscountUI() {
-        document.getElementById('discount-type').value = this.discount.type;
-        document.getElementById('discount-value').value = this.discount.value || '';
+        const discountType = document.getElementById('discount-type');
+        const discountValue = document.getElementById('discount-value');
+        if (discountType) discountType.value = this.discount.type;
+        if (discountValue) discountValue.value = this.discount.value || '';
     }
 
     handleKeyboard(e) {
@@ -645,9 +741,49 @@ export class POS {
         return 'TRX' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substr(2, 4).toUpperCase();
     }
 
+    // Compatibility aliases used by keyboard shortcut registry
+    checkout() { return this.processPayment(); }
+    quickCashPayment() { return this.processPayment(); }
+    removeSelectedItem() { /* selection not tracked in grid POS */ }
+    removeLastItem() {
+        if (this.cart.length) this.removeFromCart(this.cart[this.cart.length - 1].id);
+    }
+    holdCart() { return this.holdTransaction(); }
+    showHeldCarts() { return this.recallTransaction(); }
+    printLastReceipt() { return this.printReceipt(); }
+    showRefundModal() { this.notification.info('Refund', 'Gunakan riwayat transaksi untuk refund'); }
+    showSplitBill() { return this.openSplitBill(); }
+    showAddCustomer() { this.app?.goTo?.('customers'); }
+    showCustomerSelector() { document.getElementById('customer-select')?.focus(); }
+    showDiscountModal() { document.getElementById('discount-value')?.focus(); }
+    showNotesModal() { this.notification.info('Catatan Pesanan', 'Fitur catatan pesanan belum tersedia'); }
+    selectPreviousItem() { /* no-op */ }
+    selectNextItem() { /* no-op */ }
+    adjustQuantity(delta) {
+        const last = this.cart[this.cart.length - 1];
+        if (last) this.updateCartQty(last.id, delta);
+    }
+    showQuantityInput() {
+        const last = this.cart[this.cart.length - 1];
+        if (!last) return;
+        this.modal.prompt('Ubah Jumlah', `Jumlah untuk ${last.name}`, String(last.qty), (value) => {
+            const qty = parseInt(value, 10);
+            if (!Number.isFinite(qty) || qty <= 0) return;
+            if (qty > last.stock) {
+                this.notification.warning('Stok tidak mencukupi');
+                return;
+            }
+            last.qty = qty;
+            this.saveCart();
+            this.renderCart();
+            this.updateTotals();
+        });
+    }
+    focusProductSearch() { document.getElementById('pos-search-input')?.focus(); }
+
     async render(params, state) {
-        const business = state.business || {};
-        const type = state.business?.type || 'general';
+        const business = (typeof state?.get === 'function' ? state.get('business') : state?.business) || {};
+        const type = business.type || 'general';
         const typeConfig = {
             restaurant: 'Restoran',
             pharmacy: 'Apotek', 

@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "npx serve . -p 3000",
-    "build": "echo 'No build step required - static files'",
+    "build": "node scripts/build-check.mjs",
     "preview": "npx serve . -p 4173",
-    "lint": "echo 'No linter configured'",
-    "test": "echo 'No tests configured'"
+    "lint": "node scripts/build-check.mjs",
+    "test": "node --test test/api.test.mjs test/auth-routing.test.mjs test/features.test.mjs test/build.test.mjs"
   },
   "keywords": [
     "pos",
@@ -23,6 +23,7 @@
   "author": "XYNRA Team",
   "license": "MIT",
   "devDependencies": {
+    "jsdom": "^31.3.0",
     "serve": "^14.2.0"
   },
   "engines": {

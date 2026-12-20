@@ -10,12 +10,19 @@ export class StockOpname {
         this.currentSession = null;
         this.products = [];
         this.opnameItems = [];
+        this._sessionDetails = new Map();
+        this._loaded = false;
     }
 
     async init(app) {
         this.app = app;
-        await this.loadData();
         this.bindEvents();
+        this.renderSessionList();
+        if (this.currentSession) {
+            this.renderSession();
+        } else {
+            this.renderEmptyState();
+        }
     }
 
     async loadData() {
@@ -24,12 +31,29 @@ export class StockOpname {
                 this.api.getProducts(),
                 this.api.getStockOpnameSessions()
             ]);
-            this.products = products || this.app.inventory?.products || this.getMockProducts();
-            this.sessions = sessions || this.getMockSessions();
+            const inventoryProducts = this.app?.modules?.inventory?.products;
+            this.products = Array.isArray(products) && products.length
+                ? products
+                : (Array.isArray(inventoryProducts) && inventoryProducts.length ? inventoryProducts : this.getMockProducts());
+
+            const list = Array.isArray(sessions) ? sessions : this.getMockSessions();
+            this._sessionDetails = new Map();
+            this.sessions = list.map(session => {
+                const detail = { ...session };
+                this._sessionDetails.set(String(session.id), detail);
+                const itemCount = Array.isArray(session.items)
+                    ? session.items.length
+                    : (session.items ?? 0);
+                return { ...session, items: itemCount };
+            });
+            this._loaded = true;
         } catch (error) {
             console.error('Error loading stock opname data:', error);
-            this.products = this.app.inventory?.products || this.getMockProducts();
+            const inventoryProducts = this.app?.modules?.inventory?.products;
+            this.products = Array.isArray(inventoryProducts) && inventoryProducts.length ? inventoryProducts : this.getMockProducts();
+            this._sessionDetails = new Map();
             this.sessions = this.getMockSessions();
+            this._loaded = true;
         }
     }
 
@@ -126,13 +150,29 @@ export class StockOpname {
     }
 
     loadSession(sessionId) {
-        const session = this.sessions.find(s => s.id === sessionId);
+        const detail = this._sessionDetails?.get(String(sessionId));
+        const session = detail || this.sessions.find(s => s.id === sessionId);
         if (!session) return;
-        
+
         this.currentSession = { ...session };
-        this.opnameItems = session.items.map(item => ({
+        const rawItems = Array.isArray(session.items)
+            ? session.items
+            : this.products.map(p => ({
+                productId: p.id,
+                name: p.name,
+                barcode: p.barcode,
+                category: p.category,
+                unit: p.unit,
+                systemStock: p.stock,
+                countedStock: null,
+                variance: null,
+                noted: false
+            }));
+        this.opnameItems = rawItems.map(item => ({
             ...item,
-            variance: item.countedStock !== null ? item.countedStock - item.systemStock : null
+            variance: item.countedStock !== null && item.countedStock !== undefined
+                ? item.countedStock - item.systemStock
+                : null
         }));
         this.renderSession();
     }
@@ -168,14 +208,23 @@ export class StockOpname {
             return;
         }
 
-        document.getElementById('opname-session-info').innerHTML = `
-            <div class="session-info">
-                <span><strong>ID:</strong> ${this.currentSession.id}</span>
-                <span><strong>Tanggal:</strong> ${new Date(this.currentSession.date).toLocaleDateString('id-ID')}</span>
-                <span><strong>Petugas:</strong> ${this.currentSession.user}</span>
-                <span><strong>Status:</strong> <span class="badge bg-${this.getStatusColor(this.currentSession.status)}">${this.getStatusLabel(this.currentSession.status)}</span></span>
-            </div>
-        `;
+        const sessionInfo = document.getElementById('opname-session-info');
+        if (sessionInfo) {
+            sessionInfo.innerHTML = `
+                <div class="session-info">
+                    <span><strong>ID:</strong> ${this.escapeHtml(this.currentSession.id)}</span>
+                    <span><strong>Tanggal:</strong> ${new Date(this.currentSession.date).toLocaleDateString('id-ID')}</span>
+                    <span><strong>Petugas:</strong> ${this.escapeHtml(this.currentSession.user)}</span>
+                    <span><strong>Status:</strong> <span class="badge bg-${this.getStatusColor(this.currentSession.status)}">${this.escapeHtml(this.getStatusLabel(this.currentSession.status))}</span></span>
+                </div>
+            `;
+        }
+
+        const isDraft = this.currentSession.status === 'draft';
+        const saveBtn = document.getElementById('save-draft-btn');
+        const completeBtn = document.getElementById('complete-opname-btn');
+        if (saveBtn) saveBtn.style.display = isDraft ? '' : 'none';
+        if (completeBtn) completeBtn.style.display = isDraft ? '' : 'none';
 
         this.renderItemsTable();
         this.renderSessionSummary();
@@ -183,15 +232,27 @@ export class StockOpname {
     }
 
     renderEmptyState() {
-        document.getElementById('opname-session-info').innerHTML = '';
-        document.getElementById('opname-items-table').innerHTML = `
-            <div class="empty-state">
-                <i class="icon-clipboard"></i>
-                <h3>Belum Ada Sesi Stock Opname</h3>
-                <p>Klik "Mulai Stock Opname" untuk memulai sesi baru</p>
-            </div>
-        `;
-        document.getElementById('opname-summary').innerHTML = '';
+        const info = document.getElementById('opname-session-info');
+        if (info) info.innerHTML = '';
+        const tbody = document.getElementById('opname-items-body');
+        if (tbody) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="7" class="text-center">
+                        <div class="empty-state" style="padding: var(--space-8) var(--space-4);">
+                            <h3>Belum Ada Sesi Stock Opname</h3>
+                            <p>Klik "Mulai Stock Opname" untuk memulai sesi baru</p>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }
+        const summary = document.getElementById('opname-summary');
+        if (summary) summary.innerHTML = '';
+        ['save-draft-btn', 'complete-opname-btn', 'export-variance-btn'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn) btn.style.display = '';
+        });
     }
 
     renderItemsTable() {
@@ -212,21 +273,21 @@ export class StockOpname {
             const rowClass = variance !== null && variance !== 0 ? (variance > 0 ? 'table-success' : 'table-danger') : '';
 
             return `
-                <tr class="${rowClass}" data-id="${item.productId}">
-                    <td>${item.barcode || '-'}</td>
-                    <td>${item.name}</td>
-                    <td>${item.category}</td>
-                    <td class="text-center">${item.systemStock} ${item.unit}</td>
+                <tr class="${rowClass}" data-id="${this.escapeAttr(item.productId)}">
+                    <td>${this.escapeHtml(item.barcode || '-')}</td>
+                    <td>${this.escapeHtml(item.name)}</td>
+                    <td>${this.escapeHtml(item.category)}</td>
+                    <td class="text-center">${Number(item.systemStock) || 0} ${this.escapeHtml(item.unit || '')}</td>
                     <td class="text-center">
                         <input type="number" class="form-input form-input-sm counted-input" 
-                               data-id="${item.productId}" 
-                               value="${item.countedStock !== null ? item.countedStock : ''}" 
+                               data-id="${this.escapeAttr(item.productId)}" 
+                               value="${item.countedStock !== null ? this.escapeAttr(item.countedStock) : ''}" 
                                min="0" step="1"
                                ${this.currentSession.status !== 'draft' ? 'readonly' : ''}>
                     </td>
-                    <td class="text-center ${varianceClass}">${varianceText} ${item.unit}</td>
+                    <td class="text-center ${varianceClass}">${varianceText} ${this.escapeHtml(item.unit || '')}</td>
                     <td>
-                        <input type="checkbox" class="noted-checkbox" data-id="${item.productId}" ${item.noted ? 'checked' : ''} ${this.currentSession.status !== 'draft' ? 'disabled' : ''}>
+                        <input type="checkbox" class="noted-checkbox" data-id="${this.escapeAttr(item.productId)}" ${item.noted ? 'checked' : ''} ${this.currentSession.status !== 'draft' ? 'disabled' : ''}>
                     </td>
                 </tr>
             `;
@@ -246,15 +307,31 @@ export class StockOpname {
     updateCountedStock(productId, counted) {
         const item = this.opnameItems.find(i => i.productId === productId);
         if (!item) return;
-        
+
         item.countedStock = counted;
         item.variance = counted - item.systemStock;
+
+        // Update the affected row in place (keeps input focus) so variance,
+        // row coloring and summary stay in sync immediately.
+        const rows = document.querySelectorAll('#opname-items-body tr[data-id]');
+        const row = Array.from(rows).find(tr => tr.dataset.id === String(productId));
+        if (row) {
+            const variance = item.variance;
+            row.classList.toggle('table-success', variance > 0);
+            row.classList.toggle('table-danger', variance < 0);
+            const varianceCell = row.children[5];
+            if (varianceCell) {
+                varianceCell.className = `text-center ${variance > 0 ? 'text-success' : variance < 0 ? 'text-danger' : 'text-muted'}`;
+                varianceCell.textContent = `${variance > 0 ? '+' : ''}${variance} ${item.unit || ''}`.trim();
+            }
+        }
         this.renderSessionSummary();
     }
 
     toggleNoted(productId, noted) {
         const item = this.opnameItems.find(i => i.productId === productId);
         if (item) item.noted = noted;
+        this.renderSessionSummary();
     }
 
     filterItems(query) {
@@ -325,21 +402,21 @@ export class StockOpname {
 
         container.innerHTML = this.sessions.map(session => `
             <tr>
-                <td>${session.id}</td>
+                <td>${this.escapeHtml(session.id)}</td>
                 <td>${new Date(session.date).toLocaleDateString('id-ID')}</td>
-                <td>${session.user}</td>
-                <td><span class="badge bg-${this.getStatusColor(session.status)}">${this.getStatusLabel(session.status)}</span></td>
-                <td class="text-center">${session.items}</td>
-                <td class="text-center">${session.variances}</td>
-                <td class="text-center ${session.totalVariance > 0 ? 'text-success' : session.totalVariance < 0 ? 'text-danger' : ''}">${session.totalVariance > 0 ? '+' : ''}${session.totalVariance}</td>
+                <td>${this.escapeHtml(session.user)}</td>
+                <td><span class="badge bg-${this.getStatusColor(session.status)}">${this.escapeHtml(this.getStatusLabel(session.status))}</span></td>
+                <td class="text-center">${Number(session.items) || 0}</td>
+                <td class="text-center">${Number(session.variances) || 0}</td>
+                <td class="text-center ${session.totalVariance > 0 ? 'text-success' : session.totalVariance < 0 ? 'text-danger' : ''}">${session.totalVariance > 0 ? '+' : ''}${Number(session.totalVariance) || 0}</td>
                 <td>
                     <div class="btn-group">
                         ${session.status === 'draft' ? `
-                            <button class="btn-icon opname-action-btn" data-action="continue" data-session="${session.id}" title="Lanjutkan"><i class="icon-play"></i></button>
+                            <button class="btn-icon opname-action-btn" data-action="continue" data-session="${this.escapeAttr(session.id)}" title="Lanjutkan"><i class="icon-play"></i></button>
                         ` : `
-                            <button class="btn-icon opname-action-btn" data-action="view" data-session="${session.id}" title="Lihat"><i class="icon-eye"></i></button>
+                            <button class="btn-icon opname-action-btn" data-action="view" data-session="${this.escapeAttr(session.id)}" title="Lihat"><i class="icon-eye"></i></button>
                         `}
-                        <button class="btn-icon opname-action-btn" data-action="delete" data-session="${session.id}" title="Hapus"><i class="icon-trash"></i></button>
+                        <button class="btn-icon opname-action-btn" data-action="delete" data-session="${this.escapeAttr(session.id)}" title="Hapus"><i class="icon-trash"></i></button>
                     </div>
                 </td>
             </tr>
@@ -368,7 +445,8 @@ export class StockOpname {
             
             // Update local sessions list
             const idx = this.sessions.findIndex(s => s.id === this.currentSession.id);
-            const summary = this.getSessionSummary();
+            const summary = { ...this.getSessionSummary(), items: this.opnameItems.length };
+            this._sessionDetails.set(String(this.currentSession.id), { ...this.currentSession, items: [...this.opnameItems] });
             if (idx >= 0) {
                 this.sessions[idx] = { ...this.currentSession, ...summary };
             } else {
@@ -415,22 +493,26 @@ export class StockOpname {
                 }
             }
 
-            // Update sessions list
+            // Update local sessions list
             const idx = this.sessions.findIndex(s => s.id === this.currentSession.id);
+            this._sessionDetails.set(String(this.currentSession.id), { ...this.currentSession, items: [...this.opnameItems] });
+            const summaryRow = { ...this.currentSession, ...summary, items: this.opnameItems.length };
             if (idx >= 0) {
-                this.sessions[idx] = { ...this.currentSession };
+                this.sessions[idx] = summaryRow;
             } else {
-                this.sessions.unshift({ ...this.currentSession });
+                this.sessions.unshift(summaryRow);
             }
 
-            this.renderSessionList();
-            this.renderSessionSummary();
+            // Refresh the current session view so completed sessions become
+            // read-only and the draft/complete buttons are hidden immediately.
+            this.renderSession();
             this.notification.success('Stock opname selesai. Stok diperbarui.');
             
             // Refresh inventory if available
-            if (this.app.inventory) {
-                this.app.inventory.products = this.products;
-                this.app.inventory.renderTable();
+            const inv = this.app?.modules?.inventory;
+            if (inv) {
+                inv.products = this.products;
+                inv.renderTable();
             }
         } catch (error) {
             this.notification.error('Gagal menyelesaikan stock opname');
@@ -467,8 +549,15 @@ export class StockOpname {
             'Dicatat': item.noted ? 'Ya' : 'Tidak'
         }));
 
-        this.app.export.toCSV(data, `variansi-${this.currentSession.id}`);
-        this.notification.success('Laporan variansi diekspor');
+        try {
+            const exporter = this.app?.modules?.export;
+            if (!exporter) throw new Error('Modul export tidak tersedia');
+            exporter.toCSV(data, `variansi-${this.currentSession.id}`);
+            this.notification.success('Laporan variansi diekspor');
+        } catch (error) {
+            console.error('Export variance failed:', error);
+            this.notification.error('Gagal mengekspor laporan variansi');
+        }
     }
 
     getStatusColor(status) {
@@ -485,11 +574,25 @@ export class StockOpname {
         return 'OPN' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substr(2, 4).toUpperCase();
     }
 
+    escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    escapeAttr(value) {
+        return this.escapeHtml(value);
+    }
+
     formatCurrency(amount) {
         return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(amount);
     }
 
     async render(params, state) {
+        if (!this._loaded) await this.loadData();
         return `
             <div class="stock-opname-page">
                 <div class="page-header">

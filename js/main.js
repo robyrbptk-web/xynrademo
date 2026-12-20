@@ -32,6 +32,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         const loadingBar = document.getElementById('loading-bar');
         const loadingText = document.getElementById('loading-text');
 
+        // Safety watchdog: never leave the loading screen stuck forever.
+        const loadingWatchdog = setTimeout(() => {
+            if (!loadingScreen || loadingScreen.classList.contains('hidden') || loadingScreen.style.display === 'none') return;
+            if (loadingText) {
+                loadingText.textContent = 'Aplikasi memerlukan waktu lebih lama dari biasanya. Periksa koneksi lalu muat ulang.';
+                loadingText.style.color = 'var(--color-error-500)';
+            }
+            if (!document.getElementById('loading-retry-btn')) {
+                const btn = document.createElement('button');
+                btn.id = 'loading-retry-btn';
+                btn.className = 'btn btn-primary';
+                btn.type = 'button';
+                btn.textContent = 'Muat Ulang';
+                btn.style.marginTop = '16px';
+                btn.addEventListener('click', () => window.location.reload());
+                (loadingScreen.querySelector('.loading-content') || loadingScreen).appendChild(btn);
+            }
+        }, 12000);
+
         const updateLoading = (progress, text) => {
             if (loadingBar) loadingBar.style.width = `${progress}%`;
             if (loadingText) loadingText.textContent = text;
@@ -39,30 +58,30 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         updateLoading(10, 'Menginisialisasi sistem...');
 
-        // Initialize core services
+        // Initialize core services (order matters: auth needs ui/notification/modal)
         const state = new StateManager();
         updateLoading(20, 'Memuat state aplikasi...');
 
         const api = new API(state);
         updateLoading(30, 'Menghubungkan ke server...');
 
-        const auth = new Auth(state, api);
-        updateLoading(40, 'Memverifikasi autentikasi...');
-
         const theme = new Theme();
-        updateLoading(50, 'Menerapkan tema...');
+        updateLoading(40, 'Menerapkan tema...');
 
         const notification = new Notification();
-        updateLoading(60, 'Menyiapkan notifikasi...');
+        updateLoading(50, 'Menyiapkan notifikasi...');
 
         const modal = new Modal();
-        updateLoading(70, 'Memuat komponen UI...');
+        updateLoading(60, 'Memuat komponen UI...');
 
         const ui = new UI(state, notification, modal);
-        updateLoading(80, 'Menginisialisasi antarmuka...');
+        updateLoading(70, 'Menginisialisasi antarmuka...');
+
+        const auth = new Auth(state, api, ui, notification, modal);
+        updateLoading(75, 'Memverifikasi autentikasi...');
 
         const router = new Router();
-        updateLoading(90, 'Menyiapkan routing...');
+        updateLoading(80, 'Menyiapkan routing...');
 
         // Initialize feature modules
         const pos = new POS(state, api, ui, notification, modal);
@@ -125,63 +144,78 @@ document.addEventListener('DOMContentLoaded', async () => {
             console.error('[Offline] Offline init failed:', error);
         }
 
-        // Show/hide auth/layout based on authentication state
+        // Show/hide auth layout and app shell based on authentication state
         const authLayout = document.getElementById('auth-layout');
         const appShell = document.getElementById('app-shell');
 
-        // Check initial auth state from state manager
-        const initialAuth = app.modules.state.get('app.authenticated') === true;
-        
-        if (initialAuth) {
-            // User is already logged in - show app shell
-            if (authLayout) authLayout.style.display = 'none';
-            if (appShell) appShell.style.display = 'block';
-        } else {
-            // User is not logged in - show auth layout
-            if (authLayout) authLayout.style.display = 'block';
-            if (appShell) appShell.style.display = 'none';
-        }
-
-        // Subscribe to auth state changes via state manager
-        const unsubscribe = app.modules.state.on('app:authenticated', (value) => {
-            if (value === true) {
-                // Authenticated - show app shell, hide auth layout
-                if (authLayout) authLayout.style.display = 'none';
-                if (appShell) appShell.style.display = 'block';
-                // Initialize UI components after auth
-                setTimeout(() => {
-                    if (ui) ui.initComponents();
-                }, 100);
-            } else {
-                // Not authenticated - show auth layout, hide app shell
-                if (authLayout) authLayout.style.display = 'block';
-                if (appShell) appShell.style.display = 'none';
+        const applyAuthLayout = (authenticated) => {
+            if (authLayout) {
+                authLayout.style.display = authenticated ? 'none' : 'flex';
+                authLayout.setAttribute('aria-hidden', String(!!authenticated));
             }
+            if (appShell) {
+                appShell.style.display = authenticated ? 'grid' : 'none';
+            }
+            if (authenticated) {
+                // Re-initialize UI components inside the now-visible shell
+                setTimeout(() => {
+                    try { ui.initComponents(appShell || document); } catch (e) { console.warn(e); }
+                }, 0);
+            }
+        };
+
+        // Check initial auth state from state manager
+        const initialAuth = state.get('app.authenticated') === true;
+        applyAuthLayout(initialAuth);
+
+        // Subscribe to auth state changes (Auth updates state.app.authenticated)
+        const unsubscribe = state.on('app.authenticated', (value) => {
+            applyAuthLayout(value === true);
         });
 
-        // Hide loading screen
-        setTimeout(() => {
+        // Hide loading screen (with safety timeout so failures never leave it stuck)
+        const hideLoading = () => {
+            clearTimeout(loadingWatchdog);
+            if (!loadingScreen) return;
             loadingScreen.classList.add('hidden');
             setTimeout(() => {
                 loadingScreen.style.display = 'none';
             }, 500);
-        }, 500);
+        };
+        setTimeout(hideLoading, 500);
 
         // Cleanup unsubscribe on unload
         window.addEventListener('beforeunload', () => {
             unsubscribe();
         });
 
-        console.log('🚀 XYNRA SYSTEM initialized successfully');
+        console.log('XYNRA SYSTEM initialized successfully');
         console.log('Version: 1.0.0');
         console.log('Business Type:', state.getBusinessType());
 
     } catch (error) {
         console.error('Failed to initialize XYNRA SYSTEM:', error);
+        if (typeof loadingWatchdog !== 'undefined') clearTimeout(loadingWatchdog);
         const loadingScreen = document.getElementById('loading-screen');
         const loadingText = document.getElementById('loading-text');
-        if (loadingText) loadingText.textContent = 'Gagal memuat aplikasi. Silakan refresh halaman.';
-        loadingText.style.color = 'var(--color-error-500)';
+        if (loadingText) {
+            loadingText.textContent = 'Gagal memuat aplikasi. Silakan refresh halaman.';
+            loadingText.style.color = 'var(--color-error-500)';
+        }
+        if (loadingScreen) {
+            loadingScreen.classList.add('hidden');
+            loadingScreen.style.display = 'none';
+        }
+        const root = document.getElementById('main-content') || document.body;
+        const errorBox = document.createElement('div');
+        errorBox.className = 'empty-state';
+        errorBox.style.cssText = 'padding:var(--space-12) var(--space-4);text-align:center;';
+        errorBox.innerHTML = `
+            <h3 class="empty-state-title">Aplikasi Gagal Dimuat</h3>
+            <p class="empty-state-message">${String(error?.message || error || 'Terjadi kesalahan tidak diketahui')}</p>
+            <button class="btn btn-primary" onclick="window.location.reload()">Muat Ulang</button>
+        `;
+        root.prepend(errorBox);
     }
 });
 

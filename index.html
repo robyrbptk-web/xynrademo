@@ -27,31 +27,16 @@
     <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
-    <div id="app" class="app">
-        <!-- Loading Screen -->
-        <div id="loading-screen" class="loading-screen" role="status" aria-label="Memuat XYNRA SYSTEM">
-            <div class="loading-content">
-                <div class="loading-logo">
-                    <svg viewBox="0 0 64 64" class="logo-svg">
-                        <defs>
-                            <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-                                <stop offset="0%" style="stop-color:#00d4aa"/>
-                                <stop offset="100%" style="stop-color:#0099ff"/>
-                            </linearGradient>
-                        </defs>
-                        <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#logoGradient)"/>
-                        <text x="32" y="42" font-family="JetBrains Mono, monospace" font-size="28" font-weight="700" fill="white" text-anchor="middle">X</text>
-                    </svg>
-                </div>
-                <h1 class="loading-title">XYNRA SYSTEM</h1>
-                <p class="loading-subtitle">Sistem Kasir & Manajemen Bisnis Terpadu</p>
-                <div class="loading-progress">
-                    <div class="loading-bar" id="loading-bar"></div>
-                </div>
-                <p class="loading-text" id="loading-text">Menginisialisasi sistem...</p>
+    <div id="app">
+        <!-- Auth Layout (visible only during authentication) -->
+        <div id="auth-layout" class="auth-layout" aria-hidden="true">
+            <div class="auth-wrapper">
+                <div id="auth-content"></div>
             </div>
         </div>
 
+        <!-- Main App Shell (visible after authentication) -->
+        <div id="app-shell" class="app-shell">
         <!-- Main App Shell -->
         <header id="top-bar" class="top-bar" role="banner">
             <div class="top-bar-left">
@@ -254,12 +239,6 @@
             <svg class="fab-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
         </button>
 
-        <!-- Toast Container -->
-        <div class="toast-container" id="toast-container" aria-live="polite" aria-label="Notifikasi"></div>
-
-        <!-- Modal Container -->
-        <div class="modal-container" id="modal-container" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden></div>
-
         <!-- Footer -->
         <footer class="app-footer">
             <div class="footer-content">
@@ -273,17 +252,36 @@
                 </div>
             </div>
         </footer>
+        </div><!-- /#app-shell -->
 
-        <!-- Auth Layout (visible only during authentication) -->
-        <div id="auth-layout" class="auth-layout" style="display: none; position: fixed; inset: 0; z-index: var(--z-max); background: var(--color-bg-primary);">
-            <div class="auth-wrapper" style="max-width: 420px; margin: var(--space-8) auto; padding: var(--space-6) var(--space-4); border-radius: var(--radius-xl); background: var(--color-bg-elevated); box-shadow: var(--color-shadow-xl); width: 100%;">
-                <div id="auth-content"></div>
+        <!-- Global Overlays (usable on both auth screen and app shell) -->
+        <div class="toast-container" id="toast-container" aria-live="polite" aria-label="Notifikasi"></div>
+        <div class="modal-container" id="modal-container" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden></div>
+
+        <!-- Loading Screen -->
+        <div id="loading-screen" class="loading-screen" role="status" aria-label="Memuat XYNRA SYSTEM">
+            <div class="loading-content">
+                <div class="loading-logo">
+                    <svg viewBox="0 0 64 64" class="logo-svg">
+                        <defs>
+                            <linearGradient id="logoGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" style="stop-color:#00d4aa"/>
+                                <stop offset="100%" style="stop-color:#0099ff"/>
+                            </linearGradient>
+                        </defs>
+                        <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#logoGradient)"/>
+                        <text x="32" y="42" font-family="JetBrains Mono, monospace" font-size="28" font-weight="700" fill="white" text-anchor="middle">X</text>
+                    </svg>
+                </div>
+                <h1 class="loading-title">XYNRA SYSTEM</h1>
+                <p class="loading-subtitle">Sistem Kasir & Manajemen Bisnis Terpadu</p>
+                <div class="loading-progress">
+                    <div class="loading-bar" id="loading-bar"></div>
+                </div>
+                <p class="loading-text" id="loading-text">Menginisialisasi sistem...</p>
             </div>
         </div>
-
-        <!-- Main App Shell (visible after authentication) -->
-        <div id="app-shell" class="app-shell" style="display: none; position: relative; min-height: 100vh; overflow-x: hidden;">
-            <!-- Top Bar & Sidebar etc. will be rendered by main.js -->
+    </div><!-- /#app -->
 
     <!-- Scripts -->
     <script type="module" src="js/main.js"></script>

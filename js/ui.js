@@ -77,8 +77,10 @@ export class UI {
 
         container.appendChild(toast);
 
-        // Auto remove
-        setTimeout(() => this.removeToast(toast), duration);
+        // Auto remove (duration <= 0 means persistent)
+        if (duration > 0) {
+            setTimeout(() => this.removeToast(toast), duration);
+        }
 
         return toast;
     }

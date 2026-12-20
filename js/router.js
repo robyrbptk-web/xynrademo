@@ -119,41 +119,120 @@ export class Router {
     }
 
     navigate(path, replace = false) {
-        const hash = `#/${path}`;
+        const hash = `#/${String(path).replace(/^#?\/?/, '')}`;
         if (replace) {
             history.replaceState(null, '', hash);
         } else {
             history.pushState(null, '', hash);
         }
-        this.handleRouteChange();
+        // Dispatch hashchange so the route listener handles navigation.
+        window.dispatchEvent(new Event('hashchange'));
+    }
+
+    parseHash(hashString = window.location.hash) {
+        const raw = String(hashString || '').replace(/^#\/?/, '');
+        const [pathPart, queryPart = ''] = raw.split('?');
+        const segments = pathPart.split('/').filter(Boolean);
+        const query = {};
+        try {
+            new URLSearchParams(queryPart).forEach((value, key) => {
+                query[key] = value;
+            });
+        } catch (_) { /* ignore malformed query */ }
+        return {
+            routeName: segments[0] || 'pos',
+            params: { ...query, segments: segments.slice(1) }
+        };
     }
 
     handleRouteChange() {
-        const hash = window.location.hash.slice(1) || '/pos';
-        const [routeName, ...params] = hash.split('/').filter(Boolean);
+        const { routeName, params } = this.parseHash(window.location.hash);
         return this.resolveRoute(routeName, params);
     }
 
-    async resolveRoute(routeName, params) {
+    defaultRouteForRole(role) {
+        // Pick the first route the role is actually allowed to open.
+        const preferred = ['dashboard', 'pos'];
+        for (const name of preferred) {
+            const route = this.routes.get(name);
+            if (route && route.roles?.includes(role)) return name;
+        }
+        return 'login';
+    }
+
+    async _redirect(path) {
+        const clean = String(path).replace(/^#?\/?/, '');
+        const targetHash = `#/${clean}`;
+
+        // Loop guard: never redirect to the hash we're already on.
+        if (window.location.hash === targetHash) {
+            console.warn(`[Router] Redirect loop prevented for ${targetHash}`);
+            return false;
+        }
+
+        this._redirectDepth = (this._redirectDepth || 0) + 1;
+        if (this._redirectDepth > 5) {
+            this._redirectDepth = 0;
+            console.error('[Router] Too many redirects, aborting');
+            return false;
+        }
+
+        try {
+            history.replaceState(null, '', targetHash);
+            const { routeName, params } = this.parseHash(targetHash);
+            await this.resolveRoute(routeName, params);
+            return true;
+        } finally {
+            this._redirectDepth = Math.max(0, (this._redirectDepth || 1) - 1);
+        }
+    }
+
+    async resolveRoute(routeName, params = {}) {
         const route = this.routes.get(routeName);
+        const auth = this.app.modules.auth;
 
         if (!route) {
-            // Route not found, redirect to POS
-            this.navigate('pos', true);
+            if (!auth.isAuthenticated()) {
+                await this._redirect('login');
+                return;
+            }
+            this.currentRoute = { name: '404', params, route: null };
+            if (typeof this.app.showNotFound === 'function') {
+                this.app.showNotFound(routeName);
+            }
             return;
         }
 
-        // Check authentication (skip for public routes like login)
-        if (!route.public && !this.app.modules.auth.isAuthenticated()) {
-            this.navigate('login', true);
+        // Public routes (login): never apply auth/role checks.
+        if (route.public) {
+            if (routeName === 'login' && auth.isAuthenticated()) {
+                const user = this.app.modules.state.getUser();
+                await this._redirect(this.defaultRouteForRole(user?.role));
+                return;
+            }
+            this.currentRoute = { name: routeName, params, route };
+            await this.app.navigateTo(routeName, params);
             return;
         }
 
-        // Check authorization
+        // Protected routes require an authenticated session.
+        if (!auth.isAuthenticated()) {
+            await this._redirect('login');
+            return;
+        }
+
+        // Authorization: validate user/role before checking access.
         const user = this.app.modules.state.getUser();
+        if (!user || !user.role) {
+            auth.clearAuth();
+            this.app.modules.notification.error('Sesi tidak valid', 'Silakan login kembali');
+            await this._redirect('login');
+            return;
+        }
+
         if (route.roles && !route.roles.includes(user.role)) {
             this.app.modules.notification.error('Anda tidak memiliki akses ke halaman ini');
-            this.navigate('dashboard', true);
+            await this._redirect(this.defaultRouteForRole(user.role));
             return;
         }
 
@@ -164,7 +243,7 @@ export class Router {
         }
 
         this.currentRoute = { name: routeName, params, route };
-        this.app.navigateTo(routeName, params);
+        await this.app.navigateTo(routeName, params);
 
         // Run after hooks
         for (const hook of this.afterHooks) {

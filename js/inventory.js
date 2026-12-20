@@ -15,29 +15,66 @@ export class Inventory {
         this.sortOrder = 'asc';
         this.filters = { search: '', category: '', stock: '' };
         this.editingProduct = null;
+        this.customers = [];
+        this.suppliers = [];
+        this._loaded = false;
     }
 
     async init(app) {
         this.app = app;
-        await this.loadData();
         this.bindEvents();
+
+        const page = this._currentPage || 'inventory';
+        if (page === 'customers') this.renderCustomersTable();
+        else if (page === 'suppliers') this.renderSuppliersTable();
+        else if ((this._currentParams?.tab || 'products') === 'products') this.renderTable();
+
+        if (this._currentParams?.tab === 'add') {
+            this.openProductModal();
+        }
+    }
+
+    normalizeProduct(p) {
+        const sellPrice = Number(p.sellPrice ?? p.price ?? 0);
+        const purchasePrice = Number(p.purchasePrice ?? p.cost ?? 0);
+        return {
+            ...p,
+            sellPrice,
+            purchasePrice,
+            price: Number(p.price ?? sellPrice),
+            cost: Number(p.cost ?? purchasePrice),
+            stock: Number(p.stock ?? 0),
+            minStock: Number(p.minStock ?? 0)
+        };
     }
 
     async loadData() {
         try {
-            const [products, categories, units] = await Promise.all([
+            const [products, categories, units, customers, suppliers] = await Promise.all([
                 this.api.getProducts(),
                 this.api.getCategories(),
-                this.api.getUnits()
+                this.api.getUnits(),
+                this.api.getCustomers().catch(() => []),
+                this.api.getSuppliers().catch(() => [])
             ]);
-            this.products = products || this.getMockProducts();
-            this.categories = categories || this.getMockCategories();
-            this.units = units || this.getMockUnits();
+            this.products = Array.isArray(products) && products.length
+                ? products.map(p => this.normalizeProduct(p))
+                : this.getMockProducts();
+            this.categories = Array.isArray(categories) && categories.length
+                ? categories.filter(c => c && c.id !== 'all')
+                : this.getMockCategories();
+            this.units = Array.isArray(units) && units.length ? units : this.getMockUnits();
+            this.customers = Array.isArray(customers) ? customers : [];
+            this.suppliers = Array.isArray(suppliers) ? suppliers : [];
+            this._loaded = true;
         } catch (error) {
             console.error('Error loading inventory data:', error);
             this.products = this.getMockProducts();
             this.categories = this.getMockCategories();
             this.units = this.getMockUnits();
+            this.customers = [];
+            this.suppliers = [];
+            this._loaded = true;
         }
     }
 
@@ -126,11 +163,341 @@ export class Inventory {
 
         // Category management
         document.getElementById('add-category-btn')?.addEventListener('click', () => this.openCategoryModal());
-        document.getElementById('manage-units-btn')?.addEventListener('click', () => this.openUnitsModal());
+        document.getElementById('add-unit-btn')?.addEventListener('click', () => this.openUnitModal());
+
+        // Category table actions
+        document.getElementById('category-table-body')?.addEventListener('click', (e) => {
+            const editBtn = e.target.closest('.btn-edit-category');
+            const deleteBtn = e.target.closest('.btn-delete-category');
+            if (editBtn) this.openCategoryModal(editBtn.dataset.id);
+            if (deleteBtn) this.deleteCategory(deleteBtn.dataset.id);
+        });
+
+        // Units table actions
+        document.getElementById('units-table-body')?.addEventListener('click', (e) => {
+            const editBtn = e.target.closest('.btn-edit-unit');
+            const deleteBtn = e.target.closest('.btn-delete-unit');
+            if (editBtn) this.openUnitModal(editBtn.dataset.id);
+            if (deleteBtn) this.deleteUnit(deleteBtn.dataset.id);
+        });
 
         // Modal forms
         document.getElementById('product-form')?.addEventListener('submit', (e) => this.saveProduct(e));
         document.getElementById('category-form')?.addEventListener('submit', (e) => this.saveCategory(e));
+        document.getElementById('unit-form')?.addEventListener('submit', (e) => this.saveUnit(e));
+
+        // Tabs (products / categories / units)
+        document.querySelectorAll('.inventory-page .tabs .tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => this.switchTab(btn.dataset.tab));
+        });
+
+        // Customers
+        document.getElementById('add-customer-btn')?.addEventListener('click', () => this.openCustomerModal());
+        document.getElementById('customer-form')?.addEventListener('submit', (e) => this.saveCustomer(e));
+        document.getElementById('cancel-customer-btn')?.addEventListener('click', () => this.modal.close('customer-modal'));
+
+        // Suppliers
+        document.getElementById('add-supplier-btn')?.addEventListener('click', () => this.openSupplierModal());
+        document.getElementById('supplier-form')?.addEventListener('submit', (e) => this.saveSupplier(e));
+        document.getElementById('cancel-supplier-btn')?.addEventListener('click', () => this.modal.close('supplier-modal'));
+    }
+
+    switchTab(tab) {
+        document.querySelectorAll('.inventory-page .tabs .tab-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.tab === tab);
+        });
+        document.querySelectorAll('.inventory-page .tab-panel').forEach(panel => {
+            panel.classList.toggle('active', panel.id === `tab-${tab}`);
+        });
+    }
+
+    renderCustomersView() {
+        return `
+            <div class="inventory-page">
+                <div class="page-header">
+                    <h1>Pelanggan</h1>
+                    <div class="header-actions">
+                        <button class="btn btn-primary" id="add-customer-btn"><i class="icon-plus"></i> Tambah Pelanggan</button>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr><th>Nama</th><th>Telepon</th><th>Email</th><th>Alamat</th><th>Aksi</th></tr>
+                        </thead>
+                        <tbody id="customers-table-body"></tbody>
+                    </table>
+                </div>
+                <div class="modal" id="customer-modal">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h3 id="customer-modal-title">Tambah Pelanggan</h3>
+                            <button type="button" class="modal-close" data-modal="customer-modal">&times;</button>
+                        </div>
+                        <form id="customer-form" class="modal-body">
+                            <input type="hidden" id="customer-id" name="id">
+                            <div class="form-group">
+                                <label>Nama *</label>
+                                <input type="text" id="customer-name" name="name" class="form-input" required>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Telepon</label>
+                                    <input type="text" id="customer-phone" name="phone" class="form-input">
+                                </div>
+                                <div class="form-group">
+                                    <label>Email</label>
+                                    <input type="email" id="customer-email" name="email" class="form-input">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Alamat</label>
+                                <textarea id="customer-address" name="address" class="form-input" rows="2"></textarea>
+                            </div>
+                            <div class="form-actions">
+                                <button type="button" class="btn btn-secondary" id="cancel-customer-btn">Batal</button>
+                                <button type="submit" class="btn btn-primary">Simpan</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    renderCustomersTable() {
+        const tbody = document.getElementById('customers-table-body');
+        if (!tbody) return;
+        if (!this.customers.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center">Belum ada pelanggan</td></tr>';
+            return;
+        }
+        tbody.innerHTML = this.customers.map(c => `
+            <tr>
+                <td>${this.escapeHtml(c.name || '-')}</td>
+                <td>${this.escapeHtml(c.phone || '-')}</td>
+                <td>${this.escapeHtml(c.email || '-')}</td>
+                <td>${this.escapeHtml(c.address || '-')}</td>
+                <td>
+                    <div class="btn-group">
+                        <button class="btn-icon btn-edit-customer" data-id="${c.id}" title="Edit"><i class="icon-edit"></i></button>
+                        <button class="btn-icon btn-delete-customer" data-id="${c.id}" title="Hapus"><i class="icon-trash"></i></button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+        tbody.querySelectorAll('.btn-edit-customer').forEach(btn => btn.addEventListener('click', () => this.openCustomerModal(btn.dataset.id)));
+        tbody.querySelectorAll('.btn-delete-customer').forEach(btn => btn.addEventListener('click', () => this.deleteCustomer(btn.dataset.id)));
+    }
+
+    openCustomerModal(id = null) {
+        const customer = id ? this.customers.find(c => String(c.id) === String(id)) : null;
+        const setValue = (elId, value) => { const el = document.getElementById(elId); if (el) el.value = value || ''; };
+        document.getElementById('customer-modal-title').textContent = customer ? 'Edit Pelanggan' : 'Tambah Pelanggan';
+        setValue('customer-id', customer?.id);
+        setValue('customer-name', customer?.name);
+        setValue('customer-phone', customer?.phone);
+        setValue('customer-email', customer?.email);
+        setValue('customer-address', customer?.address);
+        this.modal.open('customer-modal');
+    }
+
+    async saveCustomer(e) {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+        const id = formData.get('id');
+        const customer = {
+            id: id || `CUST${Date.now()}`,
+            name: String(formData.get('name') || '').trim(),
+            phone: String(formData.get('phone') || '').trim(),
+            email: String(formData.get('email') || '').trim(),
+            address: String(formData.get('address') || '').trim(),
+            active: true
+        };
+        if (!customer.name) {
+            this.notification.error('Nama pelanggan wajib diisi');
+            return;
+        }
+        try {
+            if (id) {
+                await this.api.updateCustomer(id, customer);
+                const idx = this.customers.findIndex(c => String(c.id) === String(id));
+                if (idx >= 0) this.customers[idx] = customer;
+                this.notification.success('Pelanggan diperbarui');
+            } else {
+                const saved = await this.api.createCustomer(customer);
+                this.customers.push({ ...customer, ...(saved && typeof saved === 'object' ? saved : {}) });
+                this.notification.success('Pelanggan ditambahkan');
+            }
+            this.modal.close('customer-modal');
+            this.renderCustomersTable();
+        } catch (error) {
+            this.notification.error('Gagal menyimpan pelanggan');
+        }
+    }
+
+    deleteCustomer(id) {
+        this.modal.confirm('Hapus Pelanggan', 'Yakin ingin menghapus pelanggan ini?', async () => {
+            try {
+                await this.api.deleteCustomer(id);
+                this.customers = this.customers.filter(c => String(c.id) !== String(id));
+                this.renderCustomersTable();
+                this.notification.success('Pelanggan dihapus');
+            } catch (error) {
+                this.notification.error('Gagal menghapus pelanggan');
+            }
+        });
+    }
+
+    renderSuppliersView() {
+        return `
+            <div class="inventory-page">
+                <div class="page-header">
+                    <h1>Supplier</h1>
+                    <div class="header-actions">
+                        <button class="btn btn-primary" id="add-supplier-btn"><i class="icon-plus"></i> Tambah Supplier</button>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr><th>Nama</th><th>Telepon</th><th>Email</th><th>Alamat</th><th>Aksi</th></tr>
+                        </thead>
+                        <tbody id="suppliers-table-body"></tbody>
+                    </table>
+                </div>
+                <div class="modal" id="supplier-modal">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h3 id="supplier-modal-title">Tambah Supplier</h3>
+                            <button type="button" class="modal-close" data-modal="supplier-modal">&times;</button>
+                        </div>
+                        <form id="supplier-form" class="modal-body">
+                            <input type="hidden" id="supplier-id" name="id">
+                            <div class="form-group">
+                                <label>Nama *</label>
+                                <input type="text" id="supplier-name" name="name" class="form-input" required>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group">
+                                    <label>Telepon</label>
+                                    <input type="text" id="supplier-phone" name="phone" class="form-input">
+                                </div>
+                                <div class="form-group">
+                                    <label>Email</label>
+                                    <input type="email" id="supplier-email" name="email" class="form-input">
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Alamat</label>
+                                <textarea id="supplier-address" name="address" class="form-input" rows="2"></textarea>
+                            </div>
+                            <div class="form-actions">
+                                <button type="button" class="btn btn-secondary" id="cancel-supplier-btn">Batal</button>
+                                <button type="submit" class="btn btn-primary">Simpan</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    renderSuppliersTable() {
+        const tbody = document.getElementById('suppliers-table-body');
+        if (!tbody) return;
+        if (!this.suppliers.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center">Belum ada supplier</td></tr>';
+            return;
+        }
+        tbody.innerHTML = this.suppliers.map(s => `
+            <tr>
+                <td>${this.escapeHtml(s.name || '-')}</td>
+                <td>${this.escapeHtml(s.phone || '-')}</td>
+                <td>${this.escapeHtml(s.email || '-')}</td>
+                <td>${this.escapeHtml(s.address || '-')}</td>
+                <td>
+                    <div class="btn-group">
+                        <button class="btn-icon btn-edit-supplier" data-id="${s.id}" title="Edit"><i class="icon-edit"></i></button>
+                        <button class="btn-icon btn-delete-supplier" data-id="${s.id}" title="Hapus"><i class="icon-trash"></i></button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+        tbody.querySelectorAll('.btn-edit-supplier').forEach(btn => btn.addEventListener('click', () => this.openSupplierModal(btn.dataset.id)));
+        tbody.querySelectorAll('.btn-delete-supplier').forEach(btn => btn.addEventListener('click', () => this.deleteSupplier(btn.dataset.id)));
+    }
+
+    openSupplierModal(id = null) {
+        const supplier = id ? this.suppliers.find(s => String(s.id) === String(id)) : null;
+        const setValue = (elId, value) => { const el = document.getElementById(elId); if (el) el.value = value || ''; };
+        document.getElementById('supplier-modal-title').textContent = supplier ? 'Edit Supplier' : 'Tambah Supplier';
+        setValue('supplier-id', supplier?.id);
+        setValue('supplier-name', supplier?.name);
+        setValue('supplier-phone', supplier?.phone);
+        setValue('supplier-email', supplier?.email);
+        setValue('supplier-address', supplier?.address);
+        this.modal.open('supplier-modal');
+    }
+
+    async saveSupplier(e) {
+        e.preventDefault();
+        const formData = new FormData(e.target);
+        const id = formData.get('id');
+        const supplier = {
+            id: id || `SUP${Date.now()}`,
+            name: String(formData.get('name') || '').trim(),
+            phone: String(formData.get('phone') || '').trim(),
+            email: String(formData.get('email') || '').trim(),
+            address: String(formData.get('address') || '').trim(),
+            active: true
+        };
+        if (!supplier.name) {
+            this.notification.error('Nama supplier wajib diisi');
+            return;
+        }
+        try {
+            if (id) {
+                await this.api.updateSupplier(id, supplier);
+                const idx = this.suppliers.findIndex(s => String(s.id) === String(id));
+                if (idx >= 0) this.suppliers[idx] = supplier;
+                this.notification.success('Supplier diperbarui');
+            } else {
+                const saved = await this.api.createSupplier(supplier);
+                this.suppliers.push({ ...supplier, ...(saved && typeof saved === 'object' ? saved : {}) });
+                this.notification.success('Supplier ditambahkan');
+            }
+            this.modal.close('supplier-modal');
+            this.renderSuppliersTable();
+        } catch (error) {
+            this.notification.error('Gagal menyimpan supplier');
+        }
+    }
+
+    deleteSupplier(id) {
+        this.modal.confirm('Hapus Supplier', 'Yakin ingin menghapus supplier ini?', async () => {
+            try {
+                await this.api.deleteSupplier(id);
+                this.suppliers = this.suppliers.filter(s => String(s.id) !== String(id));
+                this.renderSuppliersTable();
+                this.notification.success('Supplier dihapus');
+            } catch (error) {
+                this.notification.error('Gagal menghapus supplier');
+            }
+        });
+    }
+
+    escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    escapeAttr(value) {
+        return this.escapeHtml(value);
     }
 
     getFilteredProducts() {
@@ -230,20 +597,20 @@ export class Inventory {
             const margin = product.purchasePrice > 0 ? ((profit / product.purchasePrice) * 100).toFixed(1) : 0;
 
             return `
-                <tr data-id="${product.id}">
-                    <td>${product.barcode || '-'}</td>
-                    <td>${product.name}</td>
-                    <td>${category?.name || product.category}</td>
-                    <td>${unit?.name || product.unit}</td>
+                <tr data-id="${this.escapeAttr(product.id)}">
+                    <td>${this.escapeHtml(product.barcode || '-')}</td>
+                    <td>${this.escapeHtml(product.name)}</td>
+                    <td>${this.escapeHtml(category?.name || product.category || '')}</td>
+                    <td>${this.escapeHtml(unit?.name || product.unit || '')}</td>
                     <td class="text-end">${this.formatCurrency(product.purchasePrice)}</td>
                     <td class="text-end">${this.formatCurrency(product.sellPrice)}</td>
                     <td class="text-center ${stockClass}">${product.stock}</td>
                     <td class="text-end">${this.formatCurrency(profit)} (${margin}%)</td>
                     <td>
                         <div class="btn-group">
-                            <button class="btn-icon btn-edit" data-id="${product.id}" title="Edit"><i class="icon-edit"></i></button>
-                            <button class="btn-icon btn-delete" data-id="${product.id}" title="Hapus"><i class="icon-trash"></i></button>
-                            <button class="btn-icon btn-stock" data-id="${product.id}" title="Stok"><i class="icon-box"></i></button>
+                            <button class="btn-icon btn-edit" data-id="${this.escapeAttr(product.id)}" title="Edit"><i class="icon-edit"></i></button>
+                            <button class="btn-icon btn-delete" data-id="${this.escapeAttr(product.id)}" title="Hapus"><i class="icon-trash"></i></button>
+                            <button class="btn-icon btn-stock" data-id="${this.escapeAttr(product.id)}" title="Stok"><i class="icon-box"></i></button>
                         </div>
                     </td>
                 </tr>
@@ -335,13 +702,13 @@ export class Inventory {
     renderCategoryOptions() {
         const select = document.getElementById('product-category');
         if (!select) return;
-        select.innerHTML = this.categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+        select.innerHTML = this.categories.map(c => `<option value="${this.escapeAttr(c.id)}">${this.escapeHtml(c.name)}</option>`).join('');
     }
 
     renderUnitOptions() {
         const select = document.getElementById('product-unit');
         if (!select) return;
-        select.innerHTML = this.units.map(u => `<option value="${u.id}">${u.name}</option>`).join('');
+        select.innerHTML = this.units.map(u => `<option value="${this.escapeAttr(u.id)}">${this.escapeHtml(u.name)}</option>`).join('');
     }
 
     async saveProduct(e) {
@@ -356,6 +723,8 @@ export class Inventory {
             unit: formData.get('unit'),
             purchasePrice: parseFloat(formData.get('purchasePrice')),
             sellPrice: parseFloat(formData.get('sellPrice')),
+            price: parseFloat(formData.get('sellPrice')),
+            cost: parseFloat(formData.get('purchasePrice')),
             stock: parseInt(formData.get('stock')),
             minStock: parseInt(formData.get('minStock')),
             description: formData.get('description'),
@@ -428,12 +797,177 @@ export class Inventory {
     }
 
     openCategoryModal(categoryId = null) {
-        // Similar to product modal but for categories
-        this.modal.alert('Info', 'Manajemen kategori akan segera hadir');
+        const category = categoryId ? this.categories.find(c => c.id === categoryId) : null;
+        const isEdit = !!category;
+        const title = isEdit ? 'Edit Kategori' : 'Tambah Kategori';
+        const name = category?.name || '';
+        
+        this.modal.show({
+            title,
+            content: `
+                <form id="category-form" class="modal-body">
+                    <input type="hidden" id="category-id" name="id" value="${this.escapeAttr(categoryId || '')}">
+                    <div class="form-group">
+                        <label>Nama Kategori *</label>
+                        <input type="text" id="category-name" name="name" class="form-input" value="${this.escapeAttr(name)}" required>
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" class="btn btn-secondary" data-modal-close>Batal</button>
+                        <button type="submit" class="btn btn-primary">${isEdit ? 'Perbarui' : 'Tambah'}</button>
+                    </div>
+                </form>
+            `,
+            size: 'sm',
+            onClose: () => {}
+        });
+
+        // Wait for modal to be in DOM then attach submit handler
+        setTimeout(() => {
+            const form = document.getElementById('category-form');
+            if (form) {
+                form.addEventListener('submit', (e) => this.saveCategory(e));
+            }
+        }, 0);
     }
 
-    openUnitsModal() {
-        this.modal.alert('Info', 'Manajemen satuan akan segera hadir');
+    async saveCategory(e) {
+        e.preventDefault();
+        const form = e.target;
+        const formData = new FormData(form);
+        const id = formData.get('id') || this.generateId().replace('PRD', 'CAT');
+        const name = String(formData.get('name') || '').trim();
+
+        if (!name) {
+            this.notification.error('Nama kategori wajib diisi');
+            return;
+        }
+
+        try {
+            if (formData.get('id')) {
+                await this.api.updateCategory(id, { name });
+                const idx = this.categories.findIndex(c => c.id === id);
+                if (idx >= 0) this.categories[idx] = { ...this.categories[idx], name };
+                this.notification.success('Kategori diperbarui');
+            } else {
+                const saved = await this.api.createCategory({ name });
+                this.categories.push({ id, name, ...(saved && typeof saved === 'object' ? saved : {}) });
+                this.notification.success('Kategori ditambahkan');
+            }
+            this.modal.close();
+            this.refreshCategoriesTable();
+            this.renderCategoryOptions();
+        } catch (error) {
+            this.notification.error('Gagal menyimpan kategori');
+        }
+    }
+
+    deleteCategory(id) {
+        if (this.products.some(p => p.category === id)) {
+            this.notification.error('Kategori tidak bisa dihapus karena masih memiliki produk');
+            return;
+        }
+        this.modal.confirm('Hapus Kategori', 'Yakin ingin menghapus kategori ini?', async () => {
+            try {
+                await this.api.deleteCategory(id);
+                this.categories = this.categories.filter(c => c.id !== id);
+                this.refreshCategoriesTable();
+                this.renderCategoryOptions();
+                this.notification.success('Kategori dihapus');
+            } catch (error) {
+                this.notification.error('Gagal menghapus kategori');
+            }
+        });
+    }
+
+    openUnitModal(unitId = null) {
+        const unit = unitId ? this.units.find(u => u.id === unitId) : null;
+        const isEdit = !!unit;
+        const title = isEdit ? 'Edit Satuan' : 'Tambah Satuan';
+        const name = unit?.name || '';
+        const idVal = unit?.id || '';
+
+        this.modal.show({
+            title,
+            content: `
+                <form id="unit-form" class="modal-body">
+                    <input type="hidden" id="unit-original-id" name="originalId" value="${this.escapeAttr(isEdit ? idVal : '')}">
+                    <div class="form-group">
+                        <label>Kode Satuan *</label>
+                        <input type="text" id="unit-code" name="code" class="form-input" value="${this.escapeAttr(idVal)}" ${isEdit ? 'readonly' : ''} required placeholder="Contoh: pcs, kg, liter">
+                    </div>
+                    <div class="form-group">
+                        <label>Nama Satuan *</label>
+                        <input type="text" id="unit-name" name="name" class="form-input" value="${this.escapeAttr(name)}" required placeholder="Contoh: Pieces, Kilogram, Liter">
+                    </div>
+                    <div class="form-actions">
+                        <button type="button" class="btn btn-secondary" data-modal-close>Batal</button>
+                        <button type="submit" class="btn btn-primary">${isEdit ? 'Perbarui' : 'Tambah'}</button>
+                    </div>
+                </form>
+            `,
+            size: 'sm',
+            onClose: () => {}
+        });
+
+        setTimeout(() => {
+            const form = document.getElementById('unit-form');
+            if (form) form.addEventListener('submit', (e) => this.saveUnit(e));
+        }, 0);
+    }
+
+    async saveUnit(e) {
+        e.preventDefault();
+        const form = e.target;
+        const formData = new FormData(form);
+        const originalId = String(formData.get('originalId') || '').trim();
+        const code = String(formData.get('code') || '').trim();
+        const name = String(formData.get('name') || '').trim();
+
+        if (!code || !name) {
+            this.notification.error('Kode dan nama satuan wajib diisi');
+            return;
+        }
+
+        try {
+            if (originalId) {
+                await this.api.updateUnit(originalId, { name });
+                const idx = this.units.findIndex(u => u.id === originalId);
+                if (idx >= 0) this.units[idx] = { id: originalId, name };
+                this.notification.success('Satuan diperbarui');
+            } else {
+                if (this.units.some(u => u.id === code)) {
+                    this.notification.error('Kode satuan sudah digunakan');
+                    return;
+                }
+                const saved = await this.api.createUnit({ id: code, name });
+                // Keep the unit code as the local id so product.unit values match options
+                this.units.push({ ...(saved && typeof saved === 'object' ? saved : {}), id: code, name });
+                this.notification.success('Satuan ditambahkan');
+            }
+            this.modal.close();
+            this.refreshUnitsTable();
+            this.renderUnitOptions();
+        } catch (error) {
+            this.notification.error('Gagal menyimpan satuan');
+        }
+    }
+
+    deleteUnit(id) {
+        if (this.products.some(p => p.unit === id)) {
+            this.notification.error('Satuan tidak bisa dihapus karena masih digunakan produk');
+            return;
+        }
+        this.modal.confirm('Hapus Satuan', 'Yakin ingin menghapus satuan ini?', async () => {
+            try {
+                await this.api.deleteUnit(id);
+                this.units = this.units.filter(u => u.id !== id);
+                this.refreshUnitsTable();
+                this.renderUnitOptions();
+                this.notification.success('Satuan dihapus');
+            } catch (error) {
+                this.notification.error('Gagal menghapus satuan');
+            }
+        });
     }
 
     importProducts() {
@@ -462,8 +996,15 @@ export class Inventory {
             'Deskripsi': p.description || ''
         }));
         
-        this.app.export.toCSV(data, 'produk');
-        this.notification.success('Produk diekspor ke CSV');
+        try {
+            const exporter = this.app?.modules?.export;
+            if (!exporter) throw new Error('Modul export tidak tersedia');
+            exporter.toCSV(data, 'produk');
+            this.notification.success('Produk diekspor ke CSV');
+        } catch (error) {
+            console.error('Export products failed:', error);
+            this.notification.error('Gagal mengekspor produk');
+        }
     }
 
     printBarcodes() {
@@ -520,16 +1061,24 @@ export class Inventory {
     }
 
     async render(params, state) {
-        const tab = params.tab || 'products';
+        this._currentParams = params || {};
+        this._currentPage = this._currentParams.page || 'inventory';
+        if (!this._loaded) await this.loadData();
+
+        if (this._currentPage === 'customers') {
+            return this.renderCustomersView();
+        }
+        if (this._currentPage === 'suppliers') {
+            return this.renderSuppliersView();
+        }
+
+        const tab = this._currentParams.tab || 'products';
         
         if (tab === 'categories') {
             return this.renderCategoriesTab();
         }
         if (tab === 'units') {
             return this.renderUnitsTab();
-        }
-        if (tab === 'add') {
-            setTimeout(() => this.openProductModal(), 100);
         }
 
         return `
@@ -693,20 +1242,8 @@ export class Inventory {
                         <thead>
                             <tr><th>Nama</th><th>Jumlah Produk</th><th>Aksi</th></tr>
                         </thead>
-                        <tbody>
-                            ${this.categories.map(c => {
-                                const count = this.products.filter(p => p.category === c.id).length;
-                                return `
-                                    <tr>
-                                        <td>${c.name}</td>
-                                        <td class="text-center">${count}</td>
-                                        <td>
-                                            <button class="btn-icon" title="Edit"><i class="icon-edit"></i></button>
-                                            <button class="btn-icon" title="Hapus"><i class="icon-trash"></i></button>
-                                        </td>
-                                    </tr>
-                                `;
-                            }).join('')}
+                        <tbody id="category-table-body">
+                            ${this.getCategoryRowsHtml()}
                         </tbody>
                     </table>
                 </div>
@@ -714,12 +1251,36 @@ export class Inventory {
         `;
     }
 
+    getCategoryRowsHtml() {
+        if (!this.categories.length) {
+            return '<tr><td colspan="3" class="text-center text-muted">Belum ada kategori</td></tr>';
+        }
+        return this.categories.map(c => {
+            const count = this.products.filter(p => p.category === c.id).length;
+            return `
+                <tr>
+                    <td>${this.escapeHtml(c.name)}</td>
+                    <td class="text-center">${count}</td>
+                    <td>
+                        <button class="btn-icon btn-edit-category" data-id="${this.escapeHtml(c.id)}" title="Edit"><i class="icon-edit"></i></button>
+                        <button class="btn-icon btn-delete-category" data-id="${this.escapeHtml(c.id)}" title="Hapus"><i class="icon-trash"></i></button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    refreshCategoriesTable() {
+        const tbody = document.getElementById('category-table-body');
+        if (tbody) tbody.innerHTML = this.getCategoryRowsHtml();
+    }
+
     renderUnitsTab() {
         return `
             <div class="units-management">
                 <div class="page-header">
                     <h2>Satuan Produk</h2>
-                    <button class="btn btn-primary" id="manage-units-btn">
+                    <button class="btn btn-primary" id="add-unit-btn">
                         <i class="icon-plus"></i> Tambah Satuan
                     </button>
                 </div>
@@ -728,21 +1289,33 @@ export class Inventory {
                         <thead>
                             <tr><th>Kode</th><th>Nama</th><th>Aksi</th></tr>
                         </thead>
-                        <tbody>
-                            ${this.units.map(u => `
-                                <tr>
-                                    <td>${u.id}</td>
-                                    <td>${u.name}</td>
-                                    <td>
-                                        <button class="btn-icon" title="Edit"><i class="icon-edit"></i></button>
-                                        <button class="btn-icon" title="Hapus"><i class="icon-trash"></i></button>
-                                    </td>
-                                </tr>
-                            `).join('')}
+                        <tbody id="units-table-body">
+                            ${this.getUnitRowsHtml()}
                         </tbody>
                     </table>
                 </div>
             </div>
         `;
+    }
+
+    getUnitRowsHtml() {
+        if (!this.units.length) {
+            return '<tr><td colspan="3" class="text-center text-muted">Belum ada satuan</td></tr>';
+        }
+        return this.units.map(u => `
+            <tr>
+                <td>${this.escapeHtml(u.id)}</td>
+                <td>${this.escapeHtml(u.name)}</td>
+                <td>
+                    <button class="btn-icon btn-edit-unit" data-id="${this.escapeHtml(u.id)}" title="Edit"><i class="icon-edit"></i></button>
+                    <button class="btn-icon btn-delete-unit" data-id="${this.escapeHtml(u.id)}" title="Hapus"><i class="icon-trash"></i></button>
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    refreshUnitsTable() {
+        const tbody = document.getElementById('units-table-body');
+        if (tbody) tbody.innerHTML = this.getUnitRowsHtml();
     }
 }

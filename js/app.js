@@ -19,6 +19,9 @@ export class App {
         // Set up global event listeners
         this.setupGlobalListeners();
 
+        // Hide navigation items the current role is not allowed to open
+        this.applyRoleNavigation();
+
         // Handle initial route through router for auth checks
         // FIX: Await this to ensure routing completes before app becomes ready
         await this.modules.router.handleRouteChange();
@@ -31,6 +34,10 @@ export class App {
     }
 
     async initializeModules() {
+        // Only core/shell modules are initialized once here. Page modules
+        // (pos, dashboard, inventory, reports, settings, stockOpname) are
+        // initialized by loadPage AFTER their markup exists in the DOM, which
+        // prevents duplicate timers/listeners and missing-element crashes.
         const initOrder = [
             'theme',
             'state',
@@ -42,12 +49,6 @@ export class App {
             'router',
             'keyboard',
             'businessTypes',
-            'pos',
-            'dashboard',
-            'inventory',
-            'reports',
-            'settings',
-            'stockOpname',
             'export'
         ];
 
@@ -87,14 +88,14 @@ export class App {
             });
         }
 
-        // Sidebar navigation
+        // Sidebar navigation - route through hash so auth/role guards run
         document.querySelectorAll('.nav-link').forEach(link => {
             link.addEventListener('click', (e) => {
                 e.preventDefault();
                 const page = link.dataset.page;
                 if (page) {
-                    this.navigateTo(page);
                     this.closeSidebar();
+                    this.goTo(page);
                 }
             });
         });
@@ -103,7 +104,7 @@ export class App {
         const quickSaleBtn = document.getElementById('quick-sale-btn');
         if (quickSaleBtn) {
             quickSaleBtn.addEventListener('click', () => {
-                this.navigateTo('pos');
+                this.goTo('pos');
             });
         }
 
@@ -112,7 +113,8 @@ export class App {
         if (brandLink) {
             brandLink.addEventListener('click', (e) => {
                 e.preventDefault();
-                this.navigateTo('dashboard');
+                const role = this.modules.state.getUser()?.role;
+                this.goTo(this.modules.router.defaultRouteForRole(role));
             });
         }
 
@@ -142,13 +144,7 @@ export class App {
             });
         }
 
-        // Logout button
-        const logoutBtn = document.getElementById('logout-btn');
-        if (logoutBtn) {
-            logoutBtn.addEventListener('click', () => {
-                this.modules.auth.logout();
-            });
-        }
+        // Logout is handled by Auth via delegated document click listener
 
         // Global search
         const globalSearch = document.getElementById('global-search');
@@ -199,7 +195,68 @@ export class App {
         this.navigateTo(page, params);
     }
 
-    navigateTo(page, params = []) {
+    /**
+     * Navigate through the router (updates hash, runs guards, persists history).
+     */
+    goTo(path) {
+        const targetHash = `#/${String(path).replace(/^#?\/?/, '')}`;
+        if (window.location.hash === targetHash) {
+            this.modules.router.handleRouteChange();
+        } else {
+            window.location.hash = targetHash;
+        }
+    }
+
+    canAccessRoute(page, role = this.modules.state.getUser?.()?.role) {
+        const route = this.modules.router?.getRoute?.(String(page || '').split('?')[0]);
+        if (!route) return true;
+        if (!role) return !!route.public;
+        return Array.isArray(route.roles) ? route.roles.includes(role) : true;
+    }
+
+    applyRoleNavigation(role = this.modules.state.getUser?.()?.role) {
+        document.querySelectorAll('.nav-link').forEach(link => {
+            const allowed = !!role && this.canAccessRoute(link.dataset.page, role);
+            link.hidden = !allowed;
+            link.style.display = allowed ? '' : 'none';
+            link.setAttribute('aria-hidden', allowed ? 'false' : 'true');
+            if (!allowed) link.classList.remove('active');
+        });
+        // Section headers are sibling <li> elements, so hide a header when every
+        // nav item up to the next header is hidden for this role.
+        document.querySelectorAll('.sidebar .nav-list').forEach(list => {
+            let currentSection = null;
+            let sectionHasVisibleItem = false;
+            const flushSection = () => {
+                if (!currentSection) return;
+                const show = sectionHasVisibleItem;
+                currentSection.hidden = !show;
+                currentSection.style.display = show ? '' : 'none';
+            };
+            Array.from(list.children).forEach(child => {
+                if (child.classList.contains('nav-section')) {
+                    flushSection();
+                    currentSection = child;
+                    sectionHasVisibleItem = false;
+                    return;
+                }
+                const link = child.classList.contains('nav-link') ? child : child.querySelector('.nav-link');
+                if (link && !link.hidden) sectionHasVisibleItem = true;
+            });
+            flushSection();
+        });
+    }
+
+    async navigateTo(page, params = {}) {
+        // Defensive guard: never render protected pages for logged-out users
+        if (page !== 'login' && !this.modules.auth.isAuthenticated()) {
+            await this.modules.router._redirect('login');
+            return;
+        }
+
+        // Filter sidebar menu to routes allowed for the active role
+        this.applyRoleNavigation();
+
         // Update active nav link
         document.querySelectorAll('.nav-link').forEach(link => {
             link.classList.toggle('active', link.dataset.page === page);
@@ -219,77 +276,157 @@ export class App {
             settings: 'Pengaturan',
             users: 'Manajemen User',
             backup: 'Backup & Restore',
-            profile: 'Profil'
+            profile: 'Profil',
+            login: 'Masuk'
         };
 
         document.title = `XYNRA SYSTEM - ${titles[page] || 'Dashboard'}`;
 
         // Load page content
-        this.loadPage(page, params);
+        await this.loadPage(page, params);
     }
 
-    async loadPage(page, params) {
+    async showNotFound(routeName) {
         const mainContent = document.getElementById('main-content');
         if (!mainContent) return;
+        this.applyRoleNavigation();
+        if (this.currentPage) {
+            const prevModule = this.getPageModule(this.currentPage);
+            if (prevModule && typeof prevModule.destroy === 'function') {
+                try { prevModule.destroy(); } catch (e) { console.warn('Page destroy failed:', e); }
+            }
+            this.currentPage = null;
+        }
+        document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active'));
+        document.title = 'XYNRA SYSTEM - Halaman Tidak Ditemukan';
+        mainContent.innerHTML = `
+            <div class="empty-state" style="padding: var(--space-12) var(--space-4); text-align:center;">
+                <div style="font-size: 64px; font-weight: 800; color: var(--color-primary-500); line-height:1;">404</div>
+                <h3 class="empty-state-title">Halaman Tidak Ditemukan</h3>
+                <p class="empty-state-message">Route <code>#/${this.escapeHtml(String(routeName || ''))}</code> tidak tersedia.</p>
+                <button class="btn btn-primary empty-state-action" id="go-home-btn">Kembali ke POS</button>
+            </div>
+        `;
+        document.getElementById('go-home-btn')?.addEventListener('click', () => {
+            const role = this.modules.state.getUser()?.role;
+            this.goTo(this.modules.router.defaultRouteForRole(role));
+        });
+        this.emit('page:change', { page: '404', params: { routeName } });
+    }
+
+    renderErrorState(container, page, error) {
+        if (!container) return;
+        container.innerHTML = `
+            <div class="empty-state" style="padding: var(--space-12) var(--space-4); text-align:center;">
+                <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48" style="margin:0 auto var(--space-4);">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="8" x2="12" y2="12"/>
+                    <line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+                <h3 class="empty-state-title">Gagal Memuat Halaman</h3>
+                <p class="empty-state-message">Terjadi kesalahan saat memuat halaman ${this.escapeHtml(String(page))}. Silakan coba lagi.</p>
+                <p class="text-muted small" style="margin-bottom: var(--space-4);">${this.escapeHtml(error?.message || String(error || ''))}</p>
+                <button class="btn btn-primary" id="retry-page-btn">Muat Ulang</button>
+            </div>
+        `;
+        document.getElementById('retry-page-btn')?.addEventListener('click', () => {
+            this.modules.router.handleRouteChange();
+        });
+    }
+
+    async loadPage(page, params = {}) {
+        const isAuthPage = page === 'login';
+        const container = document.getElementById(isAuthPage ? 'auth-content' : 'main-content');
+        if (!container) return;
+
+        if (isAuthPage) {
+            // Tear down the previous protected page and wipe its DOM so
+            // sensitive content never lingers in the hidden app shell after logout.
+            if (this.currentPage) {
+                const prevModule = this.getPageModule(this.currentPage);
+                if (prevModule && typeof prevModule.destroy === 'function') {
+                    try { prevModule.destroy(); } catch (e) { console.warn('Page destroy failed:', e); }
+                }
+            }
+            this.currentPage = null;
+            try { this.modules.modal?.closeAll?.(); } catch (e) { console.warn('Modal cleanup failed:', e); }
+            const staleMain = document.getElementById('main-content');
+            if (staleMain) staleMain.innerHTML = '';
+            document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active'));
+        }
+
+        const authLayout = document.getElementById('auth-layout');
+        const appShell = document.getElementById('app-shell');
+        if (isAuthPage) {
+            if (authLayout) { authLayout.style.display = 'flex'; authLayout.setAttribute('aria-hidden', 'false'); }
+            if (appShell) appShell.style.display = 'none';
+        } else {
+            if (authLayout) { authLayout.style.display = 'none'; authLayout.setAttribute('aria-hidden', 'true'); }
+            if (appShell) appShell.style.display = 'grid';
+        }
 
         // Show loading state
-        mainContent.innerHTML = `
+        container.innerHTML = `
             <div class="page-loading" style="display:flex;align-items:center;justify-content:center;padding:var(--space-12);">
                 <div class="loading-spinner" style="width:40px;height:40px;border:3px solid var(--color-border-light);border-top-color:var(--color-primary-500);border-radius:50%;animation:spin 1s linear infinite;"></div>
             </div>
         `;
 
         try {
-            // Destroy previous page instance
-            if (this.currentPage && this.pageInstances.has(this.currentPage)) {
-                const prevInstance = this.pageInstances.get(this.currentPage);
-                if (prevInstance && typeof prevInstance.destroy === 'function') {
-                    prevInstance.destroy();
-                }
-            }
-
-            // Get page module
             const pageModule = this.getPageModule(page);
             if (!pageModule) {
                 throw new Error(`Page module not found: ${page}`);
             }
 
-            // Render page - pass state with methods
-            const stateWithMethods = this.modules.state;
-            const html = await pageModule.render(params, stateWithMethods);
-            mainContent.innerHTML = html;
-
-            // Initialize page
-            if (typeof pageModule.init === 'function') {
-                const instance = await pageModule.init(params, this);
-                this.pageInstances.set(page, instance);
+            // Map route names to tab context for shared modules
+            const tabMap = { users: 'users', backup: 'backup', profile: 'profile' };
+            if (pageModule === this.modules.settings && tabMap[page]) {
+                params = { ...(params || {}), tab: tabMap[page] };
+            } else if (pageModule === this.modules.inventory) {
+                params = { ...(params || {}), page };
             }
 
-            this.currentPage = page;
+            // Close any open modals from the previous page so inline modals
+            // do not linger in #modal-container after navigation.
+            try { this.modules.modal?.closeAll?.(); } catch (e) { console.warn('Modal cleanup failed:', e); }
+
+            // Destroy the previous page module before re-rendering/navigating.
+            // A shared module (e.g. settings for users/backup) still gets a
+            // fresh init so timers/listeners never accumulate.
+            if (this.currentPage) {
+                const prevModule = this.getPageModule(this.currentPage);
+                if (prevModule && typeof prevModule.destroy === 'function') {
+                    try { prevModule.destroy(); } catch (e) { console.warn('Page destroy failed:', e); }
+                }
+            }
+
+            // Expose app reference before render (some render methods prepare data)
+            pageModule.app = this;
+
+            // Render page
+            const stateWithMethods = this.modules.state;
+            const html = await pageModule.render(params, stateWithMethods);
+            container.innerHTML = html;
+
+            // Activate page module (page-specific DOM is now in place)
+            if (!isAuthPage && typeof pageModule.init === 'function') {
+                await pageModule.init(this, params);
+            }
+
+            this.currentPage = isAuthPage ? null : page;
 
             // Scroll to top
-            mainContent.scrollTop = 0;
+            container.scrollTop = 0;
 
             // Re-initialize UI components
-            this.modules.ui.initComponents(mainContent);
+            this.modules.ui.initComponents(container);
 
             // Emit page change event
             this.emit('page:change', { page, params });
 
         } catch (error) {
             console.error(`Failed to load page ${page}:`, error);
-            mainContent.innerHTML = `
-                <div class="empty-state">
-                    <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                        <circle cx="12" cy="12" r="10"/>
-                        <line x1="12" y1="8" x2="12" y2="12"/>
-                        <line x1="12" y1="16" x2="12.01" y2="16"/>
-                    </svg>
-                    <h3 class="empty-state-title">Gagal Memuat Halaman</h3>
-                    <p class="empty-state-message">Terjadi kesalahan saat memuat halaman ${page}. Silakan coba lagi.</p>
-                    <button class="btn btn-primary empty-state-action" onclick="window.location.reload()">Muat Ulang</button>
-                </div>
-            `;
+            this.renderErrorState(container, page, error);
         }
     }
 
@@ -314,30 +451,36 @@ export class App {
     }
 
     toggleSidebar() {
-        const app = document.getElementById('app');
+        const app = document.getElementById('app-shell');
         const sidebarOverlay = document.getElementById('sidebar-overlay');
         const menuToggle = document.getElementById('menu-toggle');
+        if (!app) return;
 
         if (window.innerWidth < 1024) {
-            // Mobile: slide in/out
-            app.classList.toggle('sidebar-open');
-            sidebarOverlay.classList.toggle('visible');
-            menuToggle.setAttribute('aria-expanded', app.classList.contains('sidebar-open'));
+            // Mobile/tablet: slide in/out drawer
+            const isOpen = app.classList.toggle('sidebar-open');
+            if (sidebarOverlay) {
+                sidebarOverlay.classList.toggle('visible', isOpen);
+                sidebarOverlay.setAttribute('aria-hidden', String(!isOpen));
+            }
+            if (menuToggle) menuToggle.setAttribute('aria-expanded', String(isOpen));
         } else {
-            // Desktop: collapse/expand
-            app.classList.toggle('sidebar-collapsed');
-            menuToggle.setAttribute('aria-expanded', app.classList.contains('sidebar-collapsed'));
+            // Desktop: collapse/expand sidebar
+            const collapsed = app.classList.toggle('sidebar-collapsed');
+            if (menuToggle) menuToggle.setAttribute('aria-expanded', String(collapsed));
         }
     }
 
     closeSidebar() {
-        const app = document.getElementById('app');
+        const app = document.getElementById('app-shell');
         const sidebarOverlay = document.getElementById('sidebar-overlay');
         const menuToggle = document.getElementById('menu-toggle');
-
-        app.classList.remove('sidebar-open');
-        sidebarOverlay.classList.remove('visible');
-        menuToggle.setAttribute('aria-expanded', 'false');
+        if (app) app.classList.remove('sidebar-open');
+        if (sidebarOverlay) {
+            sidebarOverlay.classList.remove('visible');
+            sidebarOverlay.setAttribute('aria-hidden', 'true');
+        }
+        if (menuToggle) menuToggle.setAttribute('aria-expanded', 'false');
     }
 
     handleGlobalSearch(query) {
@@ -429,41 +572,33 @@ export class App {
     handleSearchResultClick(type, id) {
         switch (type) {
             case 'product':
-                this.navigateTo('pos');
+                this.goTo('pos');
                 setTimeout(() => {
-                    this.modules.pos.selectProduct(id);
-                }, 100);
+                    this.modules.pos?.addToCartById?.(id);
+                }, 300);
                 break;
             case 'customer':
-                this.navigateTo('customers');
-                setTimeout(() => {
-                    this.modules.inventory.selectCustomer(id);
-                }, 100);
+                this.goTo('customers');
                 break;
             case 'transaction':
-                this.navigateTo('reports');
-                setTimeout(() => {
-                    this.modules.reports.viewTransaction(id);
-                }, 100);
+                this.goTo('reports');
                 break;
             case 'category':
-                this.navigateTo('inventory');
-                setTimeout(() => {
-                    this.modules.inventory.filterByCategory(id);
-                }, 100);
+                this.goTo('inventory');
                 break;
         }
     }
 
     showQuickActions() {
         const actions = [
-            { label: 'Penjualan Baru', icon: 'plus', action: () => this.navigateTo('pos'), shortcut: 'F1' },
-            { label: 'Tambah Produk', icon: 'package', action: () => this.modules.inventory.showAddProductModal(), shortcut: 'F3' },
-            { label: 'Stock Opname', icon: 'clipboard-check', action: () => this.navigateTo('stock-opname'), shortcut: '' },
-            { label: 'Laporan Hari Ini', icon: 'file-text', action: () => this.modules.reports.showDailyReport(), shortcut: 'F4' },
-            { label: 'Tambah Pelanggan', icon: 'user-plus', action: () => this.modules.inventory.showAddCustomerModal(), shortcut: '' },
-            { label: 'Pengaturan', icon: 'settings', action: () => this.navigateTo('settings'), shortcut: '' }
-        ];
+            { label: 'Penjualan Baru', icon: 'plus', page: 'pos', action: () => this.goTo('pos'), shortcut: 'F1' },
+            { label: 'Tambah Produk', icon: 'package', page: 'inventory', action: () => this.goTo('inventory?tab=add'), shortcut: 'F3' },
+            { label: 'Stock Opname', icon: 'clipboard-check', page: 'stock-opname', action: () => this.goTo('stock-opname'), shortcut: '' },
+            { label: 'Laporan Hari Ini', icon: 'file-text', page: 'reports', action: () => this.goTo('reports'), shortcut: 'F4' },
+            { label: 'Tambah Pelanggan', icon: 'user-plus', page: 'customers', action: () => this.goTo('customers'), shortcut: '' },
+            { label: 'Pengaturan', icon: 'settings', page: 'settings', action: () => this.goTo('settings'), shortcut: '' }
+        ].filter(action => this.canAccessRoute(action.page));
+        if (!actions.length) return;
 
         this.modules.modal.show({
             title: 'Aksi Cepat',

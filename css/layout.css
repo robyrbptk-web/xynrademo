@@ -21,8 +21,39 @@
 .app-shell {
     display: none;
     position: relative;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    grid-template-rows: var(--header-height) minmax(0, 1fr) auto;
     min-height: 100vh;
+    background-color: var(--color-bg-primary);
     overflow-x: hidden;
+}
+
+.app-shell > .top-bar {
+    grid-column: 1 / -1;
+    grid-row: 1;
+}
+
+.app-shell > .sidebar {
+    grid-column: 1;
+    grid-row: 2 / span 2;
+    position: sticky;
+    top: var(--header-height);
+    height: calc(100vh - var(--header-height));
+    width: 100%;
+    align-self: start;
+}
+
+.app-shell > .main-content {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    min-height: calc(100vh - var(--header-height));
+}
+
+.app-shell > .app-footer {
+    grid-column: 2;
+    grid-row: 3;
+    min-width: 0;
 }
 
 /* Auth Layout (login screen) */
@@ -57,6 +88,19 @@
 
     .app.sidebar-open {
         grid-template-columns: var(--sidebar-width) 1fr;
+    }
+
+    .app-shell {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .app-shell > .main-content,
+    .app-shell > .app-footer {
+        grid-column: 1;
+    }
+
+    .app-shell > .sidebar {
+        width: var(--sidebar-width);
     }
 }
 
@@ -1222,6 +1266,12 @@
 
 .modal-container:not([hidden]) {
     pointer-events: auto;
+}
+
+/* Inline page modals (e.g. product/user forms) stay hidden until modal.open(id) */
+.main-content .modal[id],
+.auth-layout .modal[id] {
+    display: none;
 }
 
 .modal-backdrop {

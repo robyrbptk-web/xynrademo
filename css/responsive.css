@@ -155,7 +155,7 @@
         grid-template-columns: repeat(2, 1fr);
     }
 
-    .quick-actions {
+    .quick-action-grid {
         grid-template-columns: repeat(2, 1fr);
     }
 

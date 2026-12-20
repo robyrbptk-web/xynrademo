@@ -14,7 +14,27 @@ export class Reports {
     async init(app) {
         this.app = app;
         this.bindEvents();
-        await this.loadReport('sales');
+        await this.loadFilterOptions();
+        document.querySelectorAll('.report-tab').forEach(tab => {
+            tab.classList.toggle('active', tab.dataset.report === this.reportType);
+        });
+        await this.loadReport(this.reportType);
+    }
+
+    async loadFilterOptions() {
+        try {
+            const [categories, users] = await Promise.all([
+                this.api.getCategories().catch(() => []),
+                this.api.getUsers().catch(() => [])
+            ]);
+            this.filterCategories = Array.isArray(categories)
+                ? categories.filter(c => c && c.id !== 'all' && c.name !== 'Semua')
+                : [];
+            this.filterUsers = Array.isArray(users) ? users.filter(u => u && u.active !== false) : [];
+        } catch (_) {
+            this.filterCategories = [];
+            this.filterUsers = [];
+        }
     }
 
     bindEvents() {
@@ -57,7 +77,7 @@ export class Reports {
     setQuickDate(range) {
         const end = new Date();
         const start = new Date();
-        
+
         switch (range) {
             case 'today':
                 break;
@@ -81,10 +101,12 @@ export class Reports {
 
         this.dateRange.start = start.toISOString().split('T')[0];
         this.dateRange.end = end.toISOString().split('T')[0];
-        
-        document.getElementById('report-date-start').value = this.dateRange.start;
-        document.getElementById('report-date-end').value = this.dateRange.end;
-        
+
+        const startEl = document.getElementById('report-date-start');
+        const endEl = document.getElementById('report-date-end');
+        if (startEl) startEl.value = this.dateRange.start;
+        if (endEl) endEl.value = this.dateRange.end;
+
         this.refreshReport();
     }
 
@@ -96,38 +118,75 @@ export class Reports {
         await this.loadReport(type);
     }
 
-    async loadReport(type) {
+    async loadReport(type = this.reportType) {
         try {
+            const rangeParams = {};
+            if (this.dateRange?.start) rangeParams.start = this.dateRange.start;
+            if (this.dateRange?.end) rangeParams.end = this.dateRange.end;
+            const filterParams = {};
+            if (this.filters?.category) filterParams.category = this.filters.category;
+            if (this.filters?.payment) filterParams.payment = this.filters.payment;
+            if (this.filters?.user) filterParams.user = this.filters.user;
+            const params = { ...rangeParams, ...filterParams };
+
             let data;
             switch (type) {
                 case 'sales':
-                    data = await this.api.getSalesReport(this.dateRange, this.filters);
+                    data = await this.api.getSalesReport(params);
                     break;
                 case 'products':
-                    data = await this.api.getProductReport(this.dateRange, this.filters);
+                    data = await this.api.getProductReport(params);
                     break;
                 case 'inventory':
-                    data = await this.api.getInventoryReport();
+                    data = await this.api.getInventoryReport(params);
                     break;
                 case 'customers':
-                    data = await this.api.getCustomerReport(this.dateRange);
+                    data = await this.api.getCustomerReport(params);
                     break;
                 case 'payments':
-                    data = await this.api.getPaymentReport(this.dateRange);
+                    data = await this.api.getPaymentReport(params);
                     break;
                 case 'profit':
-                    data = await this.api.getProfitReport(this.dateRange);
+                    data = await this.api.getProfitReport(params);
                     break;
                 case 'shift':
-                    data = await this.api.getShiftReport(this.dateRange);
+                    data = await this.api.getShiftReport(params);
                     break;
+                default:
+                    data = [];
             }
-            this.data = data || this.getMockData(type);
+            this.data = Array.isArray(data) ? data : this.getMockData(type);
             this.renderReport(type);
+            this.populateFilters();
         } catch (error) {
             console.error('Error loading report:', error);
             this.data = this.getMockData(type);
             this.renderReport(type);
+            this.populateFilters();
+        }
+    }
+
+    populateFilters() {
+        const catSelect = document.getElementById('category-filter');
+        if (catSelect) {
+            const categories = this.filterCategories?.length
+                ? this.filterCategories
+                : (this.app?.modules?.inventory?.categories || []);
+            const current = this.filters.category || '';
+            catSelect.innerHTML = '<option value="">Semua</option>' +
+                categories.filter(c => c.id !== 'all').map(c => `<option value="${this.escapeAttr(c.id)}">${this.escapeHtml(c.name)}</option>`).join('');
+            catSelect.value = current;
+        }
+
+        const userSelect = document.getElementById('user-filter');
+        if (userSelect) {
+            const users = this.filterUsers?.length
+                ? this.filterUsers
+                : (this.app?.modules?.settings?.users || []);
+            const current = this.filters.user || '';
+            userSelect.innerHTML = '<option value="">Semua</option>' +
+                users.map(u => `<option value="${this.escapeAttr(u.id)}">${this.escapeHtml(u.name)}</option>`).join('');
+            userSelect.value = current;
         }
     }
 
@@ -147,6 +206,8 @@ export class Reports {
                 return this.getMockProfitData();
             case 'shift':
                 return this.getMockShiftData();
+            default:
+                return [];
         }
     }
 
@@ -252,9 +313,9 @@ export class Reports {
 
         let html = '';
         switch (type) {
-            case 'sales':
-                const totalRevenue = this.data.reduce((sum, d) => sum + d.revenue, 0);
-                const totalTrans = this.data.reduce((sum, d) => sum + d.transactions, 0);
+            case 'sales': {
+                const totalRevenue = this.data.reduce((sum, d) => sum + Number(d.revenue || 0), 0);
+                const totalTrans = this.data.reduce((sum, d) => sum + Number(d.transactions || 0), 0);
                 const avgTrans = totalTrans > 0 ? totalRevenue / totalTrans : 0;
                 html = `
                     <div class="summary-card"><div class="summary-label">Total Penjualan</div><div class="summary-value">${this.formatCurrency(totalRevenue)}</div></div>
@@ -262,18 +323,20 @@ export class Reports {
                     <div class="summary-card"><div class="summary-label">Rata-rata Transaksi</div><div class="summary-value">${this.formatCurrency(avgTrans)}</div></div>
                 `;
                 break;
-            case 'products':
-                const totalSold = this.data.reduce((sum, d) => sum + d.sold, 0);
-                const totalRev = this.data.reduce((sum, d) => sum + d.revenue, 0);
-                const totalProf = this.data.reduce((sum, d) => sum + d.profit, 0);
+            }
+            case 'products': {
+                const totalSold = this.data.reduce((sum, d) => sum + Number(d.sold || 0), 0);
+                const totalRev = this.data.reduce((sum, d) => sum + Number(d.revenue || 0), 0);
+                const totalProf = this.data.reduce((sum, d) => sum + Number(d.profit || 0), 0);
                 html = `
                     <div class="summary-card"><div class="summary-label">Total Terjual</div><div class="summary-value">${totalSold.toLocaleString('id-ID')}</div></div>
                     <div class="summary-card"><div class="summary-label">Total Pendapatan</div><div class="summary-value">${this.formatCurrency(totalRev)}</div></div>
                     <div class="summary-card"><div class="summary-label">Total Keuntungan</div><div class="summary-value">${this.formatCurrency(totalProf)}</div></div>
                 `;
                 break;
-            case 'inventory':
-                const totalValue = this.data.reduce((sum, d) => sum + d.value, 0);
+            }
+            case 'inventory': {
+                const totalValue = this.data.reduce((sum, d) => sum + Number(d.value || 0), 0);
                 const lowCount = this.data.filter(d => d.status === 'LOW').length;
                 const outCount = this.data.filter(d => d.status === 'OUT').length;
                 html = `
@@ -282,6 +345,7 @@ export class Reports {
                     <div class="summary-card"><div class="summary-label">Stok Habis</div><div class="summary-value text-danger">${outCount}</div></div>
                 `;
                 break;
+            }
         }
         summaryEl.innerHTML = html;
     }
@@ -341,7 +405,7 @@ export class Reports {
                             <tr>
                                 <td>${d.name}</td>
                                 <td>${d.category}</td>
-                                <td class="text-center">${d.sold.toLocaleString('id-ID')}</td>
+                                <td class="text-center">${Number(d.sold || 0).toLocaleString('id-ID')}</td>
                                 <td class="text-end">${this.formatCurrency(d.revenue)}</td>
                                 <td class="text-end">${this.formatCurrency(d.cost)}</td>
                                 <td class="text-end">${this.formatCurrency(d.profit)}</td>
@@ -436,7 +500,7 @@ export class Reports {
                         ${this.data.map(d => `
                             <tr>
                                 <td>${d.method}</td>
-                                <td class="text-center">${d.count.toLocaleString('id-ID')}</td>
+                                <td class="text-center">${Number(d.count || 0).toLocaleString('id-ID')}</td>
                                 <td class="text-end">${this.formatCurrency(d.amount)}</td>
                                 <td class="text-center">${d.percentage}%</td>
                             </tr>
@@ -561,15 +625,26 @@ export class Reports {
                 break;
         }
 
-        if (format === 'csv') {
-            this.app.export.toCSV(data, filename);
-        } else if (format === 'excel') {
-            this.app.export.toExcel(data, filename);
-        } else if (format === 'pdf') {
-            this.app.export.toPDF(data, filename, this.getReportTitle());
+        try {
+            const exporter = this.app?.modules?.export;
+            if (!exporter) {
+                this.notification.error('Modul export tidak tersedia');
+                return;
+            }
+            if (format === 'csv') {
+                exporter.toCSV(data, filename);
+            } else if (format === 'excel') {
+                exporter.toExcel(data, filename);
+            } else if (format === 'pdf') {
+                exporter.toPDF(data, filename, this.getReportTitle());
+            }
+        } catch (error) {
+            console.error('Export report failed:', error);
+            this.notification.error('Gagal mengekspor laporan');
+            return;
         }
 
-        this.notification.success(`Laporan diekspor ke ${format.toUpperCase()}`);
+        this.notification.success(`Laporan diekspor ke ${String(format).toUpperCase()}`);
     }
 
     getReportTitle() {
@@ -587,8 +662,12 @@ export class Reports {
 
     printReport() {
         const printWindow = window.open('', '_blank');
+        if (!printWindow || !printWindow.document) {
+            this.notification.warning('Popup cetak diblokir browser');
+            return;
+        }
         const business = this.state.get('business') || { name: 'XYNRA SYSTEM' };
-        const dateRange = this.dateRange.start && this.dateRange.end 
+        const dateRange = this.dateRange.start && this.dateRange.end
             ? `${new Date(this.dateRange.start).toLocaleDateString('id-ID')} - ${new Date(this.dateRange.end).toLocaleDateString('id-ID')}`
             : 'Semua Waktu';
 
@@ -623,8 +702,21 @@ export class Reports {
         printWindow.document.close();
     }
 
+    escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    escapeAttr(value) {
+        return this.escapeHtml(value);
+    }
+
     formatCurrency(amount) {
-        return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(amount);
+        return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(Number(amount) || 0);
     }
 
     async render(params, state) {

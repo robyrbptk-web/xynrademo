@@ -116,8 +116,9 @@ export class API {
     // Generic request method
     async request(method, endpoint, data = null, options = {}) {
         const url = `${this.baseUrl}${endpoint}`;
+        const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
         const headers = {
-            'Content-Type': 'application/json',
+            ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
             ...options.headers
         };
 
@@ -127,14 +128,15 @@ export class API {
             headers['Authorization'] = `Bearer ${token}`;
         }
 
+        const { headers: _optionHeaders, ...restOptions } = options;
         const config = {
             method: method.toUpperCase(),
             headers,
-            ...options
+            ...restOptions
         };
 
         if (data && method !== 'GET') {
-            config.body = JSON.stringify(data);
+            config.body = isFormData ? data : JSON.stringify(data);
         }
 
         // Check cache for GET requests
@@ -148,7 +150,7 @@ export class API {
 
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
-                throw new APIError(response.status, errorData.message || 'Request failed', errorData);
+                throw new APIError(response.status, errorData.message || errorData.error || `Request failed (${response.status})`, errorData);
             }
 
             const result = await response.json();
@@ -156,6 +158,9 @@ export class API {
             // Cache GET responses
             if (method === 'GET' && !options.skipCache) {
                 this.setCache(url, result);
+            } else if (method !== 'GET') {
+                // Mutations can invalidate cached reads
+                this.clearCache();
             }
 
             return result;
@@ -217,17 +222,34 @@ export class API {
     }
 
     getAuthToken() {
-        // Get from Supabase session or custom auth
+        // Get from local auth session or Supabase session
         const session = this.state.get('auth.session');
-        return session?.access_token || localStorage.getItem('xynra_auth_token');
+        return localStorage.getItem('xynra_token')
+            || localStorage.getItem('xynra_auth_token')
+            || this.state.get('auth.token')
+            || session?.access_token
+            || null;
     }
 
     setAuthToken(token) {
+        if (!token) {
+            this.clearAuthToken();
+            return;
+        }
         localStorage.setItem('xynra_auth_token', token);
+        localStorage.setItem('xynra_token', token);
+        this.state.set('auth.token', token);
     }
 
     clearAuthToken() {
         localStorage.removeItem('xynra_auth_token');
+        localStorage.removeItem('xynra_token');
+        this.state.set('auth.token', null);
+    }
+
+    // Backwards-compatible alias used by auth.js
+    setToken(token) {
+        return this.setAuthToken(token);
     }
 
     // ===== Business API =====
