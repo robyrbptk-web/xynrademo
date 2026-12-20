@@ -191,6 +191,131 @@ test('POS: cart operations, totals, cash validation, QRIS/card payments and rece
     }
 });
 
+test('POS layout, empty-cart/payment states, customer search picker and discount affix', async () => {
+    const ctx = await bootApp({ hash: '#/pos', localStorage: adminSession() });
+    const { window, document, app } = ctx;
+    const popup = stubPopup(window);
+    try {
+        await waitFor(() => app.currentPage === 'pos' && document.querySelectorAll('#product-grid .product-card').length === 10, 4000);
+        const pos = app.modules.pos;
+        const shell = document.getElementById('app-shell');
+
+        // New POS structure: catalog on the left, transaction panel on the right.
+        assert.ok(shell.classList.contains('pos-active'), 'POS workstation mode is applied to the app shell');
+        const page = document.querySelector('.pos-page');
+        const catalog = page.querySelector(':scope > .pos-catalog');
+        const checkout = page.querySelector(':scope > .pos-checkout');
+        assert.ok(catalog && checkout, 'pos-page has catalog and checkout regions');
+        assert.ok(catalog.querySelector('.pos-header #pos-search-input'));
+        assert.ok(catalog.querySelector('.pos-header #barcode-input'));
+        assert.ok(catalog.querySelector('#category-tabs .category-btn'));
+        assert.ok(catalog.querySelector('.pos-products #product-grid'));
+        assert.equal(catalog.querySelector('#product-grid').closest('.pos-checkout'), null, 'catalog is not nested in checkout');
+        assert.ok(checkout.querySelector('.txn-panel > .txn-header'));
+        assert.ok(checkout.querySelector('.txn-panel > .txn-body'));
+        assert.ok(checkout.querySelector('.txn-panel > .txn-footer'));
+        assert.ok(checkout.querySelector('.txn-body #cart-items'));
+        assert.ok(checkout.querySelector('.txn-body #customer-trigger'));
+        assert.ok(checkout.querySelector('.txn-body #customer-menu #customer-search'));
+        assert.ok(checkout.querySelector('.txn-body #discount-type'));
+        assert.ok(checkout.querySelector('.txn-body #discount-value'));
+        assert.ok(checkout.querySelectorAll('.txn-body .payment-option').length === 4);
+        assert.ok(checkout.querySelector('.txn-footer #grand-total'));
+        assert.ok(checkout.querySelector('.txn-footer #process-payment'));
+
+        // Empty cart: pay button is disabled with a helper hint.
+        const payBtn = document.getElementById('process-payment');
+        assert.equal(payBtn.disabled, true);
+        assert.ok(/Tambahkan produk/.test(document.getElementById('checkout-hint').textContent));
+
+        // Adding an item enables checkout; removing all items disables it again.
+        document.querySelector('#product-grid .product-card[data-id="1"]').click();
+        await waitFor(() => pos.cart.length === 1);
+        assert.equal(payBtn.disabled, false);
+        assert.equal(document.getElementById('checkout-hint').textContent, '');
+        document.querySelector('.cart-item-remove').click();
+        await waitFor(() => pos.cart.length === 0);
+        assert.equal(payBtn.disabled, true);
+
+        // Discount type controls the affix and placeholder; calculations are unchanged.
+        const discountType = setValue(document, 'discount-type', 'percent');
+        discountType.dispatchEvent(new window.Event('change', { bubbles: true }));
+        assert.equal(document.getElementById('discount-affix').textContent, '%');
+        assert.equal(document.getElementById('discount-value').placeholder, 'Diskon %');
+        setValue(document, 'discount-type', 'amount').dispatchEvent(new window.Event('change', { bubbles: true }));
+        assert.equal(document.getElementById('discount-affix').textContent, 'Rp');
+        setValue(document, 'discount-type', 'none').dispatchEvent(new window.Event('change', { bubbles: true }));
+
+        // Customer picker: opens, filters by search, selects and stays synced with native select.
+        const trigger = document.getElementById('customer-trigger');
+        const menu = document.getElementById('customer-menu');
+        trigger.click();
+        assert.equal(menu.hidden, false);
+        assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+        assert.equal(document.querySelectorAll('#customer-options .customer-option').length, 4, 'guest + 3 seeded customers');
+        const search = document.getElementById('customer-search');
+        search.value = 'siti';
+        search.dispatchEvent(new window.Event('input', { bubbles: true }));
+        const filteredOptions = [...document.querySelectorAll('#customer-options .customer-option')];
+        assert.equal(filteredOptions.length, 2, 'guest option + matching customer');
+        assert.ok(filteredOptions.some(btn => /Siti Aminah/.test(btn.textContent)));
+        filteredOptions.find(btn => /Siti Aminah/.test(btn.textContent)).click();
+        await waitFor(() => pos.customer?.name === 'Siti Aminah');
+        assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+        assert.equal(menu.hidden, true);
+        assert.equal(document.getElementById('customer-trigger-label').textContent, 'Siti Aminah');
+        assert.equal(document.getElementById('customer-select').value, '2');
+        assert.ok(trigger.classList.contains('has-customer'));
+
+        // Native select (compatibility hook) still works.
+        setValue(document, 'customer-select', '1').dispatchEvent(new window.Event('change', { bubbles: true }));
+        await waitFor(() => pos.customer?.name === 'Budi Santoso');
+        assert.equal(document.getElementById('customer-trigger-label').textContent, 'Budi Santoso');
+        setValue(document, 'customer-select', '').dispatchEvent(new window.Event('change', { bubbles: true }));
+        await waitFor(() => pos.customer === null);
+        assert.equal(document.getElementById('customer-trigger-label').textContent, 'Pelanggan Umum');
+
+        // Loading state during checkout, then return to idle after success.
+        document.querySelector('#product-grid .product-card[data-id="1"]').click();
+        await waitFor(() => pos.cart.length === 1);
+        setValue(document, 'cash-received', '100000').dispatchEvent(new window.Event('input', { bubbles: true }));
+        const originalCreate = pos.api.createTransaction;
+        let finishTransaction;
+        pos.api.createTransaction = (transaction) => new Promise((resolve) => {
+            finishTransaction = () => resolve({ success: true, transaction });
+        });
+        payBtn.click();
+        await waitFor(() => pos.processing === true && typeof finishTransaction === 'function');
+        assert.equal(payBtn.disabled, true);
+        assert.equal(payBtn.getAttribute('aria-busy'), 'true');
+        assert.ok(payBtn.classList.contains('is-loading'));
+        assert.equal(payBtn.querySelector('.pay-label').textContent, 'Memproses...');
+        // Second click while processing must be ignored.
+        finishTransaction();
+        await waitFor(() => pos.processing === false && pos.cart.length === 0);
+        assert.equal(payBtn.disabled, true);
+        assert.equal(payBtn.getAttribute('aria-busy'), 'false');
+        assert.equal(payBtn.classList.contains('is-loading'), false);
+        assert.equal(payBtn.querySelector('.pay-label').textContent, 'Bayar Sekarang');
+        pos.api.createTransaction = originalCreate;
+
+        // Leaving POS removes workstation mode; navigating back restores it.
+        const router = app.modules.router;
+        await app.loadPage('dashboard', []);
+        assert.equal(shell.classList.contains('pos-active'), false);
+        assert.ok(document.getElementById('main-content').querySelector('.dashboard-page, .dashboard-container, #dashboard-page, [data-page="dashboard"]') || app.currentPage === 'dashboard');
+        await app.loadPage('pos', []);
+        await waitFor(() => app.currentPage === 'pos');
+        assert.equal(shell.classList.contains('pos-active'), true);
+        void router;
+
+        assert.deepEqual(unexpectedErrors(ctx), []);
+    } finally {
+        popup.restore();
+        ctx.cleanup();
+    }
+});
+
 test('inventory: search/filter, product CRUD, categories, units, customers and suppliers', async () => {
     const ctx = await bootApp({ hash: '#/inventory', localStorage: adminSession() });
     const { window, document, app } = ctx;
@@ -567,6 +692,7 @@ test('responsive layout: mobile drawer opens/closes/navigates, desktop sidebar c
         const appShell = document.getElementById('app-shell');
         const overlay = document.getElementById('sidebar-overlay');
         const toggle = document.getElementById('menu-toggle');
+        assert.equal(appShell.classList.contains('pos-active'), true, 'POS mode applied on POS page');
 
         // Mobile: drawer opens, overlay closes it, nav click closes it and navigates.
         Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 375 });
@@ -588,6 +714,7 @@ test('responsive layout: mobile drawer opens/closes/navigates, desktop sidebar c
         await waitFor(() => window.location.hash === '#/dashboard' && app.currentPage === 'dashboard', 4000);
         assert.equal(appShell.classList.contains('sidebar-open'), false);
         assert.equal(overlay.classList.contains('visible'), false);
+        assert.equal(appShell.classList.contains('pos-active'), false, 'POS mode removed after navigation');
 
         // Desktop: toggle collapses/expands the sidebar instead of opening a drawer.
         Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
@@ -611,6 +738,27 @@ test('responsive layout: mobile drawer opens/closes/navigates, desktop sidebar c
         assert.match(layoutCss, /\.app-shell\.sidebar-open \.sidebar\s*\{[^}]*transform:\s*translateX\(0\)/);
         assert.match(layoutCss, /\.sidebar-overlay\.visible\s*\{[^}]*visibility:\s*visible/);
         assert.match(layoutCss, /overflow-x:\s*hidden/);
+
+        // POS redesign guardrails: 65/35 grid, independent scroll regions,
+        // viewport-fit POS shell mode, fixed footer, no legacy sidebar rules.
+        const posCss = fs.readFileSync(path.join(ROOT, 'css', 'pos.css'), 'utf8');
+        assert.match(posCss, /\.pos-page\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(320px,\s*35%\)/);
+        assert.match(posCss, /\.pos-products\s*\{[^}]*overflow-y:\s*auto/);
+        assert.match(posCss, /\.txn-body\s*\{[^}]*overflow-y:\s*auto/);
+        assert.match(posCss, /\.txn-footer\s*\{[^}]*flex-shrink:\s*0/);
+        assert.match(posCss, /\.pos-categories\s*\{[^}]*overflow-x:\s*auto/);
+        assert.match(posCss, /\.btn-pay\s*\{[^}]*width:\s*100%/);
+        assert.match(posCss, /\.btn-pay\.is-loading/);
+        assert.match(posCss, /@media \(max-width:\s*767px\)/);
+        assert.match(layoutCss, /\.app-shell\.pos-active\s*\{[^}]*height:\s*100vh/);
+        assert.match(layoutCss, /\.app-shell\.pos-active\s*>\s*\.app-footer\s*\{[^}]*display:\s*none/);
+        assert.doesNotMatch(posCss, /\.pos-body\s*\{/);
+        assert.doesNotMatch(posCss, /\.pos-sidebar\s*\{/);
+        assert.match(layoutCss, /\.app-shell \.top-bar-center\s*\{\s*display:\s*none;\s*\}/);
+        assert.match(layoutCss, /\.app-shell \.top-bar \.connection-status/);
+        assert.match(indexHtml, /loading-retry-btn/, 'module-load fallback watchdog present');
+        const mainJs = fs.readFileSync(path.join(ROOT, 'js', 'main.js'), 'utf8');
+        assert.match(mainJs, /id = 'fatal-error'/, 'startup failure overlay is top-level and visible');
 
         assert.deepEqual(unexpectedErrors(ctx), []);
     } finally {

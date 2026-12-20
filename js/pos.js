@@ -20,8 +20,11 @@ export class POS {
         this.holdTransactions = [];
         this.customers = [];
         this.loaded = false;
+        this.processing = false;
+        this.customerSearchQuery = '';
         this._docClickHandler = null;
         this._docKeyHandler = null;
+        this._scrollHandler = null;
     }
 
     async init(app) {
@@ -39,6 +42,11 @@ export class POS {
         if (this._docKeyHandler) {
             document.removeEventListener('keydown', this._docKeyHandler);
             this._docKeyHandler = null;
+        }
+        if (this._scrollHandler) {
+            document.removeEventListener('scroll', this._scrollHandler, true);
+            window.removeEventListener('resize', this._scrollHandler);
+            this._scrollHandler = null;
         }
     }
 
@@ -93,6 +101,7 @@ export class POS {
             this.renderProducts();
             this.renderCategories();
             this.renderCustomerOptions();
+            this.renderDiscountUI();
             this.renderCart();
             this.updateTotals();
         } catch (error) {
@@ -108,10 +117,154 @@ export class POS {
 
     renderCustomerOptions() {
         const select = document.getElementById('customer-select');
-        if (!select) return;
-        const current = this.customer?.id || '';
-        select.innerHTML = '<option value="">-- Pilih Pelanggan --</option>' +
-            this.customers.map(c => `<option value="${this.escapeHtml(c.id)}" ${String(c.id) === String(current) ? 'selected' : ''}>${this.escapeHtml(c.name)}</option>`).join('');
+        const current = this.customer?.id != null ? String(this.customer.id) : '';
+        if (select) {
+            select.innerHTML = '<option value="">-- Pilih Pelanggan --</option>' +
+                this.customers.map(c => `<option value="${this.escapeHtml(c.id)}" ${String(c.id) === current ? 'selected' : ''}>${this.escapeHtml(c.name)}</option>`).join('');
+            select.value = current;
+        }
+        this.updateCustomerTrigger();
+        this.renderCustomerMenu();
+    }
+
+    updateCustomerTrigger() {
+        const labelEl = document.getElementById('customer-trigger-label');
+        const trigger = document.getElementById('customer-trigger');
+        if (labelEl) labelEl.textContent = this.customer?.name || 'Pelanggan Umum';
+        if (trigger) trigger.classList.toggle('has-customer', !!this.customer);
+    }
+
+    renderCustomerMenu() {
+        const list = document.getElementById('customer-options');
+        if (!list) return;
+        const query = String(this.customerSearchQuery || '').trim().toLowerCase();
+        const selectedId = this.customer?.id != null ? String(this.customer.id) : '';
+        const filtered = this.customers.filter(c => {
+            if (!query) return true;
+            const name = String(c.name || '').toLowerCase();
+            const phone = String(c.phone || '').toLowerCase();
+            return name.includes(query) || phone.includes(query);
+        });
+
+        const guestSelected = selectedId === '';
+        const guestOption = `
+            <button type="button" class="customer-option ${guestSelected ? 'selected' : ''}" data-customer-id="" role="option" aria-selected="${guestSelected}">
+                <span class="customer-option-avatar guest" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                </span>
+                <span class="customer-option-info">
+                    <span class="customer-option-name">Pelanggan Umum</span>
+                    <span class="customer-option-meta">Tanpa data pelanggan</span>
+                </span>
+            </button>`;
+
+        const customerOptions = filtered.map(c => {
+            const selected = String(c.id) === selectedId;
+            const initial = String(c.name || '?').trim().charAt(0).toUpperCase() || '?';
+            return `
+                <button type="button" class="customer-option ${selected ? 'selected' : ''}" data-customer-id="${this.escapeHtml(c.id)}" role="option" aria-selected="${selected}">
+                    <span class="customer-option-avatar" aria-hidden="true">${this.escapeHtml(initial)}</span>
+                    <span class="customer-option-info">
+                        <span class="customer-option-name">${this.escapeHtml(c.name || 'Tanpa nama')}</span>
+                        <span class="customer-option-meta">${this.escapeHtml(c.phone || c.email || 'Pelanggan')}</span>
+                    </span>
+                </button>`;
+        }).join('');
+
+        list.innerHTML = guestOption + customerOptions +
+            (filtered.length === 0 ? '<div class="customer-option-empty">Pelanggan tidak ditemukan</div>' : '');
+
+        list.querySelectorAll('.customer-option').forEach(btn => {
+            btn.addEventListener('click', () => this.chooseCustomer(btn.dataset.customerId || ''));
+        });
+        const menu = document.getElementById('customer-menu');
+        if (menu && !menu.hidden) this.positionCustomerMenu();
+    }
+
+    toggleCustomerDropdown() {
+        const menu = document.getElementById('customer-menu');
+        const trigger = document.getElementById('customer-trigger');
+        if (!menu || !trigger) return;
+        if (menu.hidden) {
+            this.customerSearchQuery = '';
+            const search = document.getElementById('customer-search');
+            if (search) search.value = '';
+            this.renderCustomerMenu();
+            menu.hidden = false;
+            trigger.setAttribute('aria-expanded', 'true');
+            this.positionCustomerMenu();
+            try {
+                search?.focus({ preventScroll: true });
+            } catch (_) {
+                search?.focus();
+            }
+        } else {
+            this.closeCustomerDropdown();
+        }
+    }
+
+    positionCustomerMenu() {
+        const menu = document.getElementById('customer-menu');
+        const trigger = document.getElementById('customer-trigger');
+        if (!menu || !trigger || menu.hidden) return;
+
+        const rect = trigger.getBoundingClientRect();
+        // jsdom has no layout engine; keep the menu open without fixed coordinates.
+        if (!rect.width && !rect.height) return;
+        const viewportW = window.innerWidth || document.documentElement.clientWidth || 1024;
+        const viewportH = window.innerHeight || document.documentElement.clientHeight || 768;
+        const bodyRect = trigger.closest('.txn-body')?.getBoundingClientRect();
+        // Close if the trigger scrolled out of the visible transaction body.
+        if (rect.bottom <= 0 || rect.top >= viewportH || (bodyRect && (rect.bottom <= bodyRect.top || rect.top >= bodyRect.bottom))) {
+            this.closeCustomerDropdown();
+            return;
+        }
+
+        const margin = 8;
+        const gap = 6;
+        const naturalHeight = Math.min(menu.scrollHeight || 260, 320);
+        const spaceBelow = viewportH - rect.bottom - margin - gap;
+        const spaceAbove = rect.top - margin - gap;
+        const openBelow = spaceBelow >= Math.min(naturalHeight, 240) || spaceBelow >= spaceAbove;
+        const available = Math.max(120, openBelow ? spaceBelow : spaceAbove);
+        const width = Math.max(200, Math.min(rect.width, viewportW - margin * 2));
+        const left = Math.max(margin, Math.min(rect.left, viewportW - width - margin));
+
+        menu.style.position = 'fixed';
+        menu.style.left = `${left}px`;
+        menu.style.width = `${width}px`;
+        menu.style.right = 'auto';
+        menu.style.zIndex = '40';
+        menu.style.maxHeight = `${Math.min(available, 320)}px`;
+        if (openBelow) {
+            menu.style.top = `${rect.bottom + gap}px`;
+            menu.style.bottom = 'auto';
+        } else {
+            menu.style.top = 'auto';
+            menu.style.bottom = `${viewportH - rect.top + gap}px`;
+        }
+    }
+
+    closeCustomerDropdown() {
+        const menu = document.getElementById('customer-menu');
+        const trigger = document.getElementById('customer-trigger');
+        if (menu) {
+            menu.hidden = true;
+            ['position', 'left', 'right', 'top', 'bottom', 'width', 'maxHeight', 'zIndex'].forEach(prop => {
+                menu.style[prop] = '';
+            });
+        }
+        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        this.customerSearchQuery = '';
+        const search = document.getElementById('customer-search');
+        if (search) search.value = '';
+    }
+
+    chooseCustomer(customerId) {
+        const select = document.getElementById('customer-select');
+        if (select) select.value = customerId || '';
+        this.closeCustomerDropdown();
+        this.selectCustomer(customerId || '');
     }
 
     escapeHtml(value) {
@@ -181,6 +334,10 @@ export class POS {
                     const id = e.target.closest('.cart-item-price').dataset.id;
                     this.editItemPrice(id);
                 }
+                // Close the customer searchable dropdown on outside clicks
+                if (e.target.closest && !e.target.closest('#customer-picker')) {
+                    this.closeCustomerDropdown();
+                }
             };
             document.addEventListener('click', this._docClickHandler);
         }
@@ -199,18 +356,54 @@ export class POS {
         if (discountType) discountType.addEventListener('change', (e) => this.handleDiscountChange(e));
         if (discountValue) discountValue.addEventListener('input', (e) => this.handleDiscountChange(e));
 
-        // Customer select
+        // Customer select (native select kept for compatibility) + searchable picker
         const customerSelect = document.getElementById('customer-select');
         if (customerSelect) {
             customerSelect.addEventListener('change', (e) => this.selectCustomer(e.target.value));
         }
+        const customerTrigger = document.getElementById('customer-trigger');
+        if (customerTrigger) {
+            customerTrigger.addEventListener('click', () => this.toggleCustomerDropdown());
+        }
+        const customerSearch = document.getElementById('customer-search');
+        if (customerSearch) {
+            customerSearch.addEventListener('input', (e) => {
+                this.customerSearchQuery = e.target.value || '';
+                this.renderCustomerMenu();
+            });
+            customerSearch.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const first = document.querySelector('#customer-options .customer-option');
+                    if (first) first.click();
+                } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.closeCustomerDropdown();
+                    customerTrigger?.focus();
+                }
+            });
+        }
 
-        // Cash received -> change preview
+        if (!this._scrollHandler) {
+            this._scrollHandler = () => {
+                const menu = document.getElementById('customer-menu');
+                if (menu && !menu.hidden) this.positionCustomerMenu();
+            };
+            document.addEventListener('scroll', this._scrollHandler, true);
+            window.addEventListener('resize', this._scrollHandler);
+        }
+
+        // Cash received -> change preview + quick exact amount
         const cashReceived = document.getElementById('cash-received');
         if (cashReceived) {
             cashReceived.addEventListener('input', (e) => {
                 this.updateChange(parseFloat(e.target.value) || 0);
             });
+        }
+        const cashExactBtn = document.getElementById('cash-exact-btn');
+        if (cashExactBtn) {
+            cashExactBtn.addEventListener('click', () => this.fillExactCash());
         }
 
         // Action buttons
@@ -265,7 +458,9 @@ export class POS {
     setCategory(categoryId) {
         this.currentCategory = categoryId;
         document.querySelectorAll('.category-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.category === categoryId);
+            const active = btn.dataset.category === categoryId;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
         });
         this.filterProducts();
     }
@@ -274,16 +469,33 @@ export class POS {
         const container = document.getElementById('category-tabs');
         if (!container) return;
 
-        container.innerHTML = this.categories.map(cat => `
-            <button class="category-btn ${cat.id === this.currentCategory ? 'active' : ''}" 
-                    data-category="${cat.id}">
-                ${cat.name}
-            </button>
-        `).join('');
+        container.innerHTML = this.categories.map(cat => {
+            const active = cat.id === this.currentCategory;
+            const count = cat.id === 'all'
+                ? this.products.length
+                : this.products.filter(p => p.category === cat.id).length;
+            return `
+                <button type="button" class="pos-category-btn category-btn ${active ? 'active' : ''}"
+                        data-category="${this.escapeHtml(cat.id)}" aria-pressed="${active}">
+                    <span>${this.escapeHtml(cat.name)}</span>
+                    <span class="category-count">${count}</span>
+                </button>
+            `;
+        }).join('');
 
         container.querySelectorAll('.category-btn').forEach(btn => {
             btn.addEventListener('click', () => this.setCategory(btn.dataset.category));
         });
+    }
+
+    getProductIcon(category) {
+        if (category === 'minuman') {
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.4 12H6.4L5 8Z"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/></svg>';
+        }
+        if (category === 'snack') {
+            return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l2 18H4L6 3Z"/><path d="M9 8h6"/></svg>';
+        }
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8a3 3 0 0 0 6 0V3"/><path d="M10 11v10"/><path d="M17 3v18"/></svg>';
     }
 
     renderProducts() {
@@ -291,17 +503,34 @@ export class POS {
         if (!container) return;
 
         if (this.filteredProducts.length === 0) {
-            container.innerHTML = '<div class="no-products">Tidak ada produk ditemukan</div>';
+            container.innerHTML = `
+                <div class="no-products">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M21 21l-4.35-4.35" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                    <div class="no-products-title">Tidak ada produk ditemukan</div>
+                    <div class="no-products-text">Coba kata kunci lain atau pilih kategori berbeda.</div>
+                </div>`;
             return;
         }
 
-        container.innerHTML = this.filteredProducts.map(product => `
-            <div class="product-card" data-id="${this.escapeHtml(product.id)}" data-barcode="${this.escapeHtml(product.barcode || '')}">
-                <div class="product-name">${this.escapeHtml(product.name)}</div>
-                <div class="product-price">${this.formatCurrency(product.price)}</div>
-                <div class="product-stock ${product.stock <= 10 ? 'low' : ''}">Stok: ${Number(product.stock) || 0} ${this.escapeHtml(product.unit || '')}</div>
-            </div>
-        `).join('');
+        container.innerHTML = this.filteredProducts.map(product => {
+            const stock = Number(product.stock) || 0;
+            const stockClass = stock <= 0 ? 'empty' : stock <= 10 ? 'low' : '';
+            const category = this.escapeHtml(product.category || '');
+            const name = this.escapeHtml(product.name);
+            return `
+                <button type="button" class="product-card" data-id="${this.escapeHtml(product.id)}" data-barcode="${this.escapeHtml(product.barcode || '')}" aria-label="Tambah ${name} ke keranjang">
+                    <span class="product-card-head">
+                        <span class="product-thumb ${category}" aria-hidden="true">${this.getProductIcon(product.category)}</span>
+                        <span class="product-stock ${stockClass}">Stok ${stock}</span>
+                    </span>
+                    <span class="product-name">${name}</span>
+                    <span class="product-card-foot">
+                        <span class="product-price">${this.formatCurrency(product.price)}</span>
+                        <span class="product-unit">${this.escapeHtml(product.unit || '')}</span>
+                    </span>
+                </button>
+            `;
+        }).join('');
 
         container.querySelectorAll('.product-card').forEach(card => {
             card.addEventListener('click', () => this.addToCartById(card.dataset.id));
@@ -380,31 +609,72 @@ export class POS {
     renderCart() {
         const container = document.getElementById('cart-items');
         const countEl = document.getElementById('cart-count');
-        if (!container) return;
+        const totalQty = this.cart.reduce((sum, item) => sum + item.qty, 0);
+        if (countEl) countEl.textContent = String(totalQty);
 
-        if (this.cart.length === 0) {
-            container.innerHTML = '<div class="cart-empty">Keranjang kosong</div>';
-            if (countEl) countEl.textContent = '0';
+        if (!container) {
+            this.updateCheckoutState();
             return;
         }
 
-        if (countEl) countEl.textContent = this.cart.reduce((sum, item) => sum + item.qty, 0);
+        if (this.cart.length === 0) {
+            container.innerHTML = `
+                <div class="cart-empty">
+                    <span class="cart-empty-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><circle cx="9" cy="21" r="1.5" fill="currentColor"/><circle cx="19" cy="21" r="1.5" fill="currentColor"/><path d="M2 3h3l2.2 12.2a2 2 0 0 0 2 1.8h8.8a2 2 0 0 0 2-1.6L21.5 8H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
+                    <div class="cart-empty-title">Keranjang masih kosong</div>
+                    <div class="cart-empty-message">Pilih produk di katalog untuk mulai transaksi</div>
+                </div>`;
+            this.updateCheckoutState();
+            return;
+        }
 
-        container.innerHTML = this.cart.map(item => `
-            <div class="cart-item">
-                <div class="cart-item-info">
-                    <div class="cart-item-name">${this.escapeHtml(item.name)}</div>
-                    <div class="cart-item-unit">${this.formatCurrency(item.price)} x ${item.qty} ${this.escapeHtml(item.unit || '')}</div>
+        container.innerHTML = this.cart.map(item => {
+            const name = this.escapeHtml(item.name);
+            const id = this.escapeHtml(item.id);
+            const unit = item.unit ? ` / ${this.escapeHtml(item.unit)}` : '';
+            return `
+                <div class="cart-item" data-id="${id}">
+                    <div class="cart-item-head">
+                        <div class="cart-item-title">
+                            <div class="cart-item-name">${name}</div>
+                            <div class="cart-item-unit">${this.formatCurrency(item.price)}${unit}</div>
+                        </div>
+                        <button type="button" class="btn-icon cart-item-remove" data-id="${id}" title="Hapus item" aria-label="Hapus ${name}">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 6m4 5v6m4-6v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                    </div>
+                    <div class="cart-item-foot">
+                        <div class="qty-stepper">
+                            <button type="button" class="btn-icon qty-btn cart-item-qty-minus" data-id="${id}" aria-label="Kurangi jumlah ${name}">−</button>
+                            <span class="cart-item-qty" aria-label="Jumlah">${item.qty}</span>
+                            <button type="button" class="btn-icon qty-btn cart-item-qty-plus" data-id="${id}" aria-label="Tambah jumlah ${name}">+</button>
+                        </div>
+                        <button type="button" class="cart-item-price" data-id="${id}" title="Klik untuk ubah harga">${this.formatCurrency(item.price * item.qty)}</button>
+                    </div>
                 </div>
-                <div class="cart-item-actions">
-                    <button class="btn-icon cart-item-qty-minus" data-id="${item.id}">−</button>
-                    <span class="cart-item-qty">${item.qty}</span>
-                    <button class="btn-icon cart-item-qty-plus" data-id="${item.id}">+</button>
-                    <span class="cart-item-price" data-id="${item.id}">${this.formatCurrency(item.price * item.qty)}</span>
-                    <button class="btn-icon cart-item-remove" data-id="${item.id}" title="Hapus">×</button>
-                </div>
-            </div>
-        `).join('');
+            `;
+        }).join('');
+
+        this.updateCheckoutState();
+    }
+
+    updateCheckoutState() {
+        const payBtn = document.getElementById('process-payment');
+        const hasItems = this.cart.length > 0;
+        if (payBtn) {
+            const busy = !!this.processing;
+            payBtn.disabled = busy || !hasItems;
+            payBtn.classList.toggle('is-loading', busy);
+            payBtn.setAttribute('aria-busy', String(busy));
+            const label = payBtn.querySelector('.pay-label');
+            if (label) label.textContent = busy ? 'Memproses...' : 'Bayar Sekarang';
+        }
+        const hint = document.getElementById('checkout-hint');
+        if (hint) {
+            hint.textContent = hasItems ? '' : 'Tambahkan produk ke keranjang untuk memulai pembayaran';
+        }
     }
 
     updateTotals() {
@@ -449,21 +719,43 @@ export class POS {
         
         this.discount = { type, value };
         this.state.set('pos.discount', this.discount);
+        this.updateDiscountAffix();
         this.updateTotals();
+    }
+
+    updateDiscountAffix() {
+        const type = document.getElementById('discount-type')?.value || 'none';
+        const affix = document.getElementById('discount-affix');
+        const input = document.getElementById('discount-value');
+        if (affix) affix.textContent = type === 'percent' ? '%' : type === 'amount' ? 'Rp' : '';
+        if (input) input.placeholder = type === 'percent' ? 'Diskon %' : type === 'amount' ? 'Nominal' : 'Pilih jenis';
+    }
+
+    fillExactCash() {
+        const input = document.getElementById('cash-received');
+        if (!input) return;
+        const totalText = document.getElementById('grand-total')?.textContent || '0';
+        const normalized = totalText.replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
+        const total = parseFloat(normalized) || 0;
+        input.value = String(Math.round(total));
+        this.updateChange(total, total);
     }
 
     async selectCustomer(customerId) {
         if (!customerId) {
             this.customer = null;
             this.state.set('pos.customer', null);
+            this.updateCustomerTrigger();
             return;
         }
         
         try {
             this.customer = await this.api.getCustomer(customerId);
             this.state.set('pos.customer', this.customer);
+            this.updateCustomerTrigger();
             this.notification.success(`Pelanggan: ${this.customer.name}`);
         } catch (error) {
+            this.updateCustomerTrigger();
             this.notification.error('Gagal memuat pelanggan');
         }
     }
@@ -483,6 +775,7 @@ export class POS {
     }
 
     async processPayment() {
+        if (this.processing) return;
         if (this.cart.length === 0) {
             this.notification.error('Keranjang kosong');
             return;
@@ -543,6 +836,8 @@ export class POS {
             status: 'completed'
         };
 
+        this.processing = true;
+        this.updateCheckoutState();
         try {
             await this.api.createTransaction(transaction);
             this.state.set('pos.lastTransaction', transaction);
@@ -552,6 +847,9 @@ export class POS {
         } catch (error) {
             console.error('Payment error:', error);
             this.notification.error('Gagal memproses pembayaran');
+        } finally {
+            this.processing = false;
+            this.updateCheckoutState();
         }
     }
 
@@ -690,6 +988,8 @@ export class POS {
         this.state.set('pos.discount', this.discount);
         const customerSelect = document.getElementById('customer-select');
         if (customerSelect) customerSelect.value = '';
+        this.closeCustomerDropdown();
+        this.updateCustomerTrigger();
         const discountType = document.getElementById('discount-type');
         const discountValue = document.getElementById('discount-value');
         if (discountType) discountType.value = 'none';
@@ -711,6 +1011,7 @@ export class POS {
         const discountValue = document.getElementById('discount-value');
         if (discountType) discountType.value = this.discount.type;
         if (discountValue) discountValue.value = this.discount.value || '';
+        this.updateDiscountAffix();
     }
 
     handleKeyboard(e) {
@@ -796,90 +1097,171 @@ export class POS {
 
         return `
             <div class="pos-page">
-                <div class="pos-header">
-                    <div class="pos-title">Kasir (POS) - ${typeConfig}</div>
-                    <div class="pos-search">
-                        <input type="text" id="pos-search-input" class="form-input" placeholder="Cari produk (F1)..." autocomplete="off">
-                        <input type="text" id="barcode-input" class="form-input" placeholder="Scan barcode..." style="width: 180px;" autocomplete="off">
+                <section class="pos-catalog" aria-label="Katalog produk">
+                    <div class="pos-header">
+                        <div class="pos-heading">
+                            <h1 class="pos-title">Kasir (POS)</h1>
+                            <span class="pos-type-badge">${this.escapeHtml(typeConfig)}</span>
+                        </div>
+                        <div class="pos-search-tools">
+                            <div class="pos-search">
+                                <svg class="pos-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 21l-4.35-4.35" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                                <input type="text" id="pos-search-input" class="form-input pos-search-input" placeholder="Cari produk (F1)..." autocomplete="off" aria-label="Cari produk">
+                            </div>
+                            <div class="pos-barcode">
+                                <svg class="pos-barcode-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14M7 5v14M11 5v14M14 5v14M17 5v14M21 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                                <input type="text" id="barcode-input" class="form-input pos-barcode-input" placeholder="Scan barcode..." autocomplete="off" aria-label="Scan barcode">
+                            </div>
+                        </div>
                     </div>
-                </div>
-                
-                <div class="pos-body">
-                    <!-- Left: Products -->
+
+                    <div class="pos-categories" id="category-tabs" role="group" aria-label="Kategori produk"></div>
+
                     <div class="pos-products">
-                        <div class="category-tabs" id="category-tabs"></div>
                         <div class="product-grid" id="product-grid"></div>
                     </div>
-                    
-                    <!-- Right: Cart & Payment -->
-                    <div class="pos-sidebar">
-                        <div class="cart-section">
-                            <div class="cart-header">
-                                <h3>Keranjang <span class="badge" id="cart-count">0</span></h3>
-                                <button class="btn btn-sm btn-secondary" id="clear-cart">Clear</button>
+                </section>
+
+                <aside class="pos-checkout" aria-label="Transaksi">
+                    <div class="txn-panel">
+                        <div class="txn-header">
+                            <div class="txn-header-title">
+                                <h2 class="txn-title">Transaksi</h2>
+                                <span class="txn-count"><span class="badge" id="cart-count">0</span> item</span>
                             </div>
-                            <div class="cart-items" id="cart-items"></div>
+                            <button type="button" class="btn btn-ghost txn-clear-btn" id="clear-cart" title="Kosongkan keranjang (F6)" aria-label="Kosongkan keranjang">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 6m4 5v6m4-6v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                <span>Kosongkan</span>
+                            </button>
                         </div>
-                        
-                        <div class="customer-section">
-                            <label>Pelanggan</label>
-                            <select id="customer-select" class="form-select">
-                                <option value="">-- Pilih Pelanggan --</option>
-                            </select>
-                        </div>
-                        
-                        <div class="discount-section">
-                            <label>Diskon</label>
-                            <div class="discount-inputs">
-                                <select id="discount-type" class="form-select" style="width: 120px;">
-                                    <option value="none">Tanpa</option>
-                                    <option value="percent">Persen (%)</option>
-                                    <option value="amount">Nominal</option>
+
+                        <div class="txn-body">
+                            <section class="txn-cart" aria-label="Item keranjang">
+                                <div class="cart-items" id="cart-items"></div>
+                            </section>
+
+                            <section class="txn-section txn-customer">
+                                <span class="txn-label" id="customer-label">Pelanggan</span>
+                                <div class="customer-picker" id="customer-picker">
+                                    <button type="button" class="customer-trigger" id="customer-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="customer-menu" aria-labelledby="customer-label customer-trigger-label">
+                                        <span class="customer-trigger-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                                        </span>
+                                        <span class="customer-trigger-label" id="customer-trigger-label">Pelanggan Umum</span>
+                                        <svg class="customer-trigger-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                    </button>
+                                    <div class="customer-menu" id="customer-menu" hidden>
+                                        <div class="customer-search-wrap">
+                                            <svg class="customer-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 21l-4.35-4.35" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                                            <input type="search" id="customer-search" class="customer-search" placeholder="Cari nama atau no. telepon..." autocomplete="off" aria-label="Cari pelanggan">
+                                        </div>
+                                        <div class="customer-options" id="customer-options" role="listbox" aria-label="Daftar pelanggan"></div>
+                                    </div>
+                                </div>
+                                <select id="customer-select" class="sr-only" tabindex="-1" aria-hidden="true">
+                                    <option value="">-- Pilih Pelanggan --</option>
                                 </select>
-                                <input type="number" id="discount-value" class="form-input" placeholder="Nilai" step="0.01" min="0">
-                            </div>
+                            </section>
+
+                            <section class="txn-section txn-discount">
+                                <label class="txn-label" for="discount-type">Diskon</label>
+                                <div class="discount-inputs">
+                                    <select id="discount-type" class="form-select discount-select" aria-label="Jenis diskon">
+                                        <option value="none">Tanpa Diskon</option>
+                                        <option value="percent">Persen (%)</option>
+                                        <option value="amount">Nominal (Rp)</option>
+                                    </select>
+                                    <div class="discount-value-wrap">
+                                        <input type="number" id="discount-value" class="form-input discount-input" placeholder="Nilai diskon" step="0.01" min="0" aria-label="Nilai diskon">
+                                        <span class="discount-affix" id="discount-affix" aria-hidden="true"></span>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="txn-section txn-payment">
+                                <span class="txn-label" id="payment-method-label">Metode Pembayaran</span>
+                                <div class="payment-methods" role="radiogroup" aria-labelledby="payment-method-label">
+                                    <label class="payment-option">
+                                        <input type="radio" name="payment-method" value="cash" checked>
+                                        <span class="payment-option-content">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+                                            <span>Tunai</span>
+                                        </span>
+                                    </label>
+                                    <label class="payment-option">
+                                        <input type="radio" name="payment-method" value="card">
+                                        <span class="payment-option-content">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="1.8"/></svg>
+                                            <span>Kartu</span>
+                                        </span>
+                                    </label>
+                                    <label class="payment-option">
+                                        <input type="radio" name="payment-method" value="qris">
+                                        <span class="payment-option-content">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M20 20v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                                            <span>QRIS</span>
+                                        </span>
+                                    </label>
+                                    <label class="payment-option">
+                                        <input type="radio" name="payment-method" value="transfer">
+                                        <span class="payment-option-content">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 4l9 6M5 10v9m4-9v9m6-9v9m4-9v9M3 20h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                            <span>Transfer</span>
+                                        </span>
+                                    </label>
+                                </div>
+
+                                <div id="cash-fields" class="payment-fields">
+                                    <div class="cash-field-row">
+                                        <div class="cash-input-wrap">
+                                            <span class="cash-prefix" aria-hidden="true">Rp</span>
+                                            <input type="number" id="cash-received" class="form-input cash-received-input" placeholder="Uang diterima" step="1000" min="0" aria-label="Uang diterima">
+                                        </div>
+                                        <button type="button" class="cash-quick-btn" id="cash-exact-btn" title="Isi sesuai total">Uang Pas</button>
+                                    </div>
+                                    <div class="change-row"><span>Kembalian</span><span id="change-amount">Rp0</span></div>
+                                </div>
+                                <div id="card-fields" class="payment-fields" style="display:none;">
+                                    <input type="text" id="card-number" class="form-input payment-field-input" placeholder="Nomor kartu" autocomplete="off" aria-label="Nomor kartu">
+                                </div>
+                                <div id="qris-fields" class="payment-fields" style="display:none;">
+                                    <div class="qris-placeholder">
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 14h3v3h-3z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+                                        <span>Tampilkan QRIS ke pelanggan untuk pembayaran</span>
+                                    </div>
+                                </div>
+                                <div id="transfer-fields" class="payment-fields" style="display:none;">
+                                    <input type="text" id="transfer-ref" class="form-input payment-field-input" placeholder="No. referensi transfer" autocomplete="off" aria-label="Nomor referensi transfer">
+                                </div>
+                            </section>
                         </div>
-                        
-                        <div class="totals-section">
-                            <div class="total-row"><span>Subtotal</span><span id="subtotal">Rp0</span></div>
-                            <div class="total-row"><span>Diskon</span><span id="discount-amount" class="text-danger">Rp0</span></div>
-                            <div class="total-row"><span>Pajak</span><span id="tax-amount">Rp0</span></div>
-                            <div class="total-row grand"><span>TOTAL</span><span id="grand-total">Rp0</span></div>
-                        </div>
-                        
-                        <div class="payment-section">
-                            <label>Metode Bayar</label>
-                            <div class="payment-methods">
-                                <label><input type="radio" name="payment-method" value="cash" checked> Tunai</label>
-                                <label><input type="radio" name="payment-method" value="card"> Kartu</label>
-                                <label><input type="radio" name="payment-method" value="qris"> QRIS</label>
-                                <label><input type="radio" name="payment-method" value="transfer"> Transfer</label>
+
+                        <div class="txn-footer">
+                            <div class="totals-section">
+                                <div class="total-row"><span>Subtotal</span><span id="subtotal">Rp0</span></div>
+                                <div class="total-row"><span>Diskon</span><span id="discount-amount" class="text-danger">Rp0</span></div>
+                                <div class="total-row"><span>Pajak</span><span id="tax-amount">Rp0</span></div>
                             </div>
-                            
-                            <div id="cash-fields" class="payment-fields">
-                                <input type="number" id="cash-received" class="form-input" placeholder="Uang diterima" step="1000" min="0">
-                                <div class="change-row">Kembalian: <span id="change-amount">Rp0</span></div>
+                            <div class="grand-total-row">
+                                <span class="grand-total-label">Total</span>
+                                <span id="grand-total">Rp0</span>
                             </div>
-                            <div id="card-fields" class="payment-fields" style="display:none;">
-                                <input type="text" id="card-number" class="form-input" placeholder="Nomor kartu">
+                            <p class="checkout-hint" id="checkout-hint" role="status"></p>
+                            <button type="button" class="btn btn-primary btn-pay" id="process-payment" aria-label="Bayar sekarang">
+                                <span class="pay-spinner" aria-hidden="true"></span>
+                                <svg class="pay-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><line x1="2" y1="10" x2="22" y2="10" stroke="currentColor" stroke-width="2"/></svg>
+                                <span class="pay-label">Bayar Sekarang</span>
+                                <kbd class="pay-shortcut">F5</kbd>
+                            </button>
+                            <div class="txn-actions">
+                                <button type="button" class="btn btn-secondary" id="hold-transaction" title="Tahan transaksi (F2)">Tahan</button>
+                                <button type="button" class="btn btn-secondary" id="recall-transaction" title="Ambil transaksi ditahan (F3)">Ambil</button>
+                                <button type="button" class="btn btn-secondary" id="split-bill" title="Split bill (F4)">Split</button>
+                                <button type="button" class="btn btn-secondary" id="print-receipt" title="Cetak struk (F7)">Cetak</button>
                             </div>
-                            <div id="qris-fields" class="payment-fields" style="display:none;">
-                                <div class="qris-placeholder">Tampilkan QRIS ke pelanggan</div>
-                            </div>
-                            <div id="transfer-fields" class="payment-fields" style="display:none;">
-                                <input type="text" id="transfer-ref" class="form-input" placeholder="No. referensi transfer">
-                            </div>
-                        </div>
-                        
-                        <div class="action-buttons">
-                            <button class="btn btn-secondary" id="hold-transaction">F2 Tahan</button>
-                            <button class="btn btn-secondary" id="recall-transaction">F3 Ambil</button>
-                            <button class="btn btn-secondary" id="split-bill">F4 Split</button>
-                            <button class="btn btn-primary btn-lg" id="process-payment">F5 Bayar</button>
-                            <button class="btn btn-secondary" id="print-receipt">F7 Cetak</button>
                         </div>
                     </div>
-                </div>
+                </aside>
             </div>
         `;
     }

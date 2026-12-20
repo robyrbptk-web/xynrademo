@@ -3,10 +3,10 @@
  * Provides offline support and caching
  */
 
-const CACHE_NAME = 'xynra-v1.2.0';
-const STATIC_CACHE = 'xynra-static-v1.2.0';
-const DYNAMIC_CACHE = 'xynra-dynamic-v1.2.0';
-const API_CACHE = 'xynra-api-v1.2.0';
+const CACHE_NAME = 'xynra-v1.3.0';
+const STATIC_CACHE = 'xynra-static-v1.3.0';
+const DYNAMIC_CACHE = 'xynra-dynamic-v1.3.0';
+const API_CACHE = 'xynra-api-v1.3.0';
 
 // Root is resolved from the service worker scope so the app works both
 // when served at the domain root (Vercel project root) and under /xynra/.

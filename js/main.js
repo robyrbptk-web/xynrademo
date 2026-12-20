@@ -210,16 +210,30 @@ document.addEventListener('DOMContentLoaded', async () => {
             loadingScreen.classList.add('hidden');
             loadingScreen.style.display = 'none';
         }
-        const root = document.getElementById('main-content') || document.body;
-        const errorBox = document.createElement('div');
-        errorBox.className = 'empty-state';
-        errorBox.style.cssText = 'padding:var(--space-12) var(--space-4);text-align:center;';
-        errorBox.innerHTML = `
-            <h3 class="empty-state-title">Aplikasi Gagal Dimuat</h3>
-            <p class="empty-state-message">${String(error?.message || error || 'Terjadi kesalahan tidak diketahui')}</p>
-            <button class="btn btn-primary" onclick="window.location.reload()">Muat Ulang</button>
-        `;
-        root.prepend(errorBox);
+        // Show the failure as a top-level overlay so it is visible even when
+        // the app shell and auth layout are still hidden.
+        let errorBox = document.getElementById('fatal-error');
+        if (!errorBox) {
+            errorBox = document.createElement('div');
+            errorBox.id = 'fatal-error';
+            errorBox.className = 'empty-state app-fatal-error';
+            errorBox.setAttribute('role', 'alert');
+            errorBox.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:var(--color-bg-primary);color:var(--color-text-primary);';
+            const title = document.createElement('h3');
+            title.className = 'empty-state-title';
+            title.textContent = 'Aplikasi Gagal Dimuat';
+            const message = document.createElement('p');
+            message.className = 'empty-state-message';
+            message.textContent = String(error?.message || error || 'Terjadi kesalahan tidak diketahui');
+            const retry = document.createElement('button');
+            retry.id = 'fatal-reload-btn';
+            retry.type = 'button';
+            retry.className = 'btn btn-primary';
+            retry.textContent = 'Muat Ulang';
+            retry.addEventListener('click', () => window.location.reload());
+            errorBox.append(title, message, retry);
+            document.body.appendChild(errorBox);
+        }
     }
 });
 

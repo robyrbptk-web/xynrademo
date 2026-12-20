@@ -298,6 +298,7 @@ export class App {
             this.currentPage = null;
         }
         document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active'));
+        document.getElementById('app-shell')?.classList.remove('pos-active');
         document.title = 'XYNRA SYSTEM - Halaman Tidak Ditemukan';
         mainContent.innerHTML = `
             <div class="empty-state" style="padding: var(--space-12) var(--space-4); text-align:center;">
@@ -357,6 +358,8 @@ export class App {
 
         const authLayout = document.getElementById('auth-layout');
         const appShell = document.getElementById('app-shell');
+        // Full-viewport, independent-scroll layout for the POS workstation.
+        if (appShell) appShell.classList.toggle('pos-active', page === 'pos');
         if (isAuthPage) {
             if (authLayout) { authLayout.style.display = 'flex'; authLayout.setAttribute('aria-hidden', 'false'); }
             if (appShell) appShell.style.display = 'none';

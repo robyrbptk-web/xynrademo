@@ -56,6 +56,72 @@
     min-width: 0;
 }
 
+/* ===== POS Workstation Viewport Mode =====
+   On desktop/tablet the POS page fills the viewport so the sidebar,
+   catalog and transaction panel scroll independently and the checkout
+   button stays reachable without whole-page scrolling. */
+@media (min-width: 768px) and (min-height: 520px) {
+    .app-shell.pos-active {
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        grid-template-rows: var(--header-height) minmax(0, 1fr);
+        overflow: hidden;
+    }
+
+    .app-shell.pos-active > .app-footer {
+        display: none;
+    }
+
+    .app-shell.pos-active > .main-content {
+        min-height: 0;
+        height: 100%;
+        overflow: hidden;
+        padding: 16px;
+        max-width: none;
+        margin: 0;
+        width: auto;
+    }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) and (min-height: 520px) {
+    .app-shell.pos-active > .main-content {
+        padding: 12px;
+    }
+}
+
+/* Collapsed desktop sidebar inside the app-shell layout */
+@media (min-width: 1024px) {
+    .app-shell.sidebar-collapsed {
+        grid-template-columns: var(--sidebar-collapsed-width) minmax(0, 1fr);
+    }
+
+    .app-shell.sidebar-collapsed .nav-label,
+    .app-shell.sidebar-collapsed .nav-shortcut,
+    .app-shell.sidebar-collapsed .nav-section-title,
+    .app-shell.sidebar-collapsed .sidebar-footer {
+        display: none;
+    }
+
+    .app-shell.sidebar-collapsed .sidebar-nav {
+        padding-left: var(--space-2);
+        padding-right: var(--space-2);
+    }
+
+    .app-shell.sidebar-collapsed .nav-section {
+        padding: var(--space-2) 0;
+    }
+
+    .app-shell.sidebar-collapsed .nav-link {
+        justify-content: center;
+        padding: var(--space-3);
+    }
+
+    .app-shell.sidebar-collapsed .nav-link::before {
+        display: none;
+    }
+}
+
 /* Auth Layout (login screen) */
 .auth-layout {
     position: fixed;
@@ -145,12 +211,24 @@
         transform: translateX(0);
     }
 
+    .app-shell .top-bar-center {
+        display: none;
+    }
+
     .app-shell .top-bar-left {
         gap: var(--space-2);
+        min-width: 0;
     }
 
     .app-shell .brand-text {
         display: none;
+    }
+
+    .app-shell .top-bar-left .brand-badge {
+        max-width: 78px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .app-shell .top-bar-actions .btn-label {
@@ -161,9 +239,21 @@
         gap: var(--space-1);
     }
 
+    /* Keep the phone header on a single row: the POS page has its own sale
+       actions and connectivity state, so the global shortcuts are redundant. */
+    .app-shell .top-bar .connection-status,
+    .app-shell .top-bar #quick-sale-btn {
+        display: none;
+    }
+
+    .app-shell .top-bar-right {
+        flex-shrink: 0;
+    }
+
     .app-shell .top-bar {
         padding: 0 var(--space-2);
         gap: var(--space-2);
+        flex-wrap: nowrap;
     }
 
     .app-shell .main-content {
@@ -551,7 +641,8 @@
 }
 
 /* Notifications */
-.notifications-btn {
+.notifications-btn,
+#notifications-btn {
     position: relative;
 }
 

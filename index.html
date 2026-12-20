@@ -283,6 +283,29 @@
         </div>
     </div><!-- /#app -->
 
+    <!-- Fallback watchdog for module-load failures (runs even if main.js cannot load) -->
+    <script>
+        setTimeout(function () {
+            var loadingScreen = document.getElementById('loading-screen');
+            if (window.XYNRA || !loadingScreen || loadingScreen.classList.contains('hidden') || loadingScreen.style.display === 'none') return;
+            var loadingText = document.getElementById('loading-text');
+            if (loadingText) {
+                loadingText.textContent = 'Aplikasi memerlukan waktu lebih lama dari biasanya. Periksa koneksi lalu muat ulang.';
+                loadingText.style.color = 'var(--color-error-500)';
+            }
+            if (!document.getElementById('loading-retry-btn')) {
+                var btn = document.createElement('button');
+                btn.id = 'loading-retry-btn';
+                btn.className = 'btn btn-primary';
+                btn.type = 'button';
+                btn.textContent = 'Muat Ulang';
+                btn.style.marginTop = '16px';
+                btn.addEventListener('click', function () { window.location.reload(); });
+                (loadingScreen.querySelector('.loading-content') || loadingScreen).appendChild(btn);
+            }
+        }, 12000);
+    </script>
+
     <!-- Scripts -->
     <script type="module" src="js/main.js"></script>
 </body>

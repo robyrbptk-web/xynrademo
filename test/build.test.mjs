@@ -16,7 +16,7 @@ test('production build check passes (static assets, modules, manifest, vercel ro
 
 test('service worker serves assets network-first, versions caches and refreshes stale clients', () => {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(sw, /const CACHE_NAME = 'xynra-v1\.2\.0'/);
+    assert.match(sw, /const CACHE_NAME = 'xynra-v1\.3\.0'/);
     assert.match(sw, /networkFirstAsset/);
     assert.match(sw, /STATIC_ASSET_PATHS\.has\(url\.pathname\)/);
     assert.doesNotMatch(sw, /STATIC_ASSETS\.some\(asset => url\.pathname === asset \|\| url\.pathname\.startsWith\(asset\)\)/);
