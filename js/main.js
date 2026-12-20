@@ -122,28 +122,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         await app.init();
         updateLoading(100, 'Siap digunakan!');
 
-        // Initialize offline-first: IndexedDB and Sync Manager
-        try {
-            await OfflineDB.initOfflineData();
-            
-            const syncManager = new SyncManager(api, state, notification);
-            await syncManager.init();
-            
-            // Expose for debugging
-            window.SyncManager = syncManager;
-            
-            // Show sync status indicator
-            syncManager.subscribe((event) => {
-                if (event.type === 'sync-complete' && event.synced > 0) {
-                    console.log(`[Sync] Synced ${event.synced} items`);
-                }
-            });
-            
-            console.log('[Offline] Offline-first mode initialized');
-        } catch (error) {
-            console.error('[Offline] Offline init failed:', error);
-        }
-
         // Show/hide auth layout and app shell based on authentication state
         const authLayout = document.getElementById('auth-layout');
         const appShell = document.getElementById('app-shell');
@@ -173,7 +151,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             applyAuthLayout(value === true);
         });
 
-        // Hide loading screen (with safety timeout so failures never leave it stuck)
+        // Hide loading screen as soon as the app shell is ready (with safety
+        // timeout so failures never leave it stuck).
         const hideLoading = () => {
             clearTimeout(loadingWatchdog);
             if (!loadingScreen) return;
@@ -182,7 +161,32 @@ document.addEventListener('DOMContentLoaded', async () => {
                 loadingScreen.style.display = 'none';
             }, 500);
         };
-        setTimeout(hideLoading, 500);
+        setTimeout(hideLoading, 300);
+
+        // Initialize offline-first in the background: a slow service worker or
+        // unavailable IndexedDB must never block the UI or the loading screen.
+        (async () => {
+            try {
+                await OfflineDB.initOfflineData();
+
+                const syncManager = new SyncManager(api, state, notification);
+                await syncManager.init();
+
+                // Expose for debugging
+                window.SyncManager = syncManager;
+
+                // Show sync status indicator
+                syncManager.subscribe((event) => {
+                    if (event.type === 'sync-complete' && event.synced > 0) {
+                        console.log(`[Sync] Synced ${event.synced} items`);
+                    }
+                });
+
+                console.log('[Offline] Offline-first mode initialized');
+            } catch (error) {
+                console.error('[Offline] Offline init failed:', error);
+            }
+        })();
 
         // Cleanup unsubscribe on unload
         window.addEventListener('beforeunload', () => {

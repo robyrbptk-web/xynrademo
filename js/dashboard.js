@@ -271,7 +271,7 @@ export class Dashboard {
 
     renderCharts() {
         if (typeof window !== 'undefined' && typeof window.Chart === 'undefined' && typeof globalThis.Chart === 'undefined') {
-            // Chart.js (CDN) unavailable: keep tables/stats usable and show a hint.
+            // Chart.js (CDN) unavailable yet: keep tables/stats usable and show a hint.
             document.querySelectorAll('.chart-card').forEach(card => {
                 if (!card.querySelector('.chart-unavailable')) {
                     const note = document.createElement('div');
@@ -281,6 +281,17 @@ export class Dashboard {
                     card.appendChild(note);
                 }
             });
+
+            // Chart.js loads asynchronously; draw the charts as soon as it arrives.
+            const script = document.getElementById('chartjs-cdn');
+            if (script && !this._chartScriptBound) {
+                this._chartScriptBound = true;
+                script.addEventListener('load', () => {
+                    if (!document.getElementById('sales-chart')) return;
+                    document.querySelectorAll('.chart-unavailable').forEach(el => el.remove());
+                    this.renderCharts();
+                }, { once: true });
+            }
             return;
         }
         this.renderSalesChart();

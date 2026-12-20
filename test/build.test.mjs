@@ -24,6 +24,26 @@ test('service worker serves assets network-first, versions caches and refreshes 
     assert.match(sw, /client\.navigate\(client\.url\)/);
 });
 
+test('third-party dependencies never block app startup', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const externalScripts = [...html.matchAll(/<script[^>]+src="https?:\/\/[^"]+"[^>]*>/g)].map(m => m[0]);
+    for (const tag of externalScripts) {
+        assert.match(tag, /\b(async|defer)\b/, `external script must not block parsing: ${tag}`);
+    }
+    const htmlWithoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/gi, '');
+    const fontLinks = [...htmlWithoutNoscript.matchAll(/<link[^>]+fonts\.googleapis\.com[^>]*>/g)].map(m => m[0]);
+    assert.ok(fontLinks.length > 0, 'expected web font link');
+    for (const tag of fontLinks) {
+        if (tag.includes('preconnect')) continue;
+        assert.match(tag, /media="print"/, `font stylesheet must be non-blocking: ${tag}`);
+    }
+    const mainJs = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+    assert.match(mainJs, /setTimeout\(hideLoading, 300\)/, 'loading screen must hide right after app init');
+    const hideIdx = mainJs.indexOf('const hideLoading');
+    const offlineIdx = mainJs.indexOf('OfflineDB.initOfflineData()');
+    assert.ok(hideIdx > 0 && offlineIdx > hideIdx, 'offline init must run after loading screen hide is scheduled');
+});
+
 test('deployed page shell uses relative static assets and SPA fallback config', () => {
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     assert.match(html, /<script type="module" src="js\/main\.js"><\/script>/);

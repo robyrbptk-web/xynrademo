@@ -36,13 +36,22 @@ export class SyncManager {
         // Initial purge of old items
         await purgeSyncQueue();
 
-        // Register sync event for background sync
+        // Register sync event for background sync (never wait forever for the SW)
         if ('serviceWorker' in navigator) {
-            const registration = await navigator.serviceWorker.ready;
             try {
-                await registration.sync.register('sync-mutations');
+                const registration = await Promise.race([
+                    navigator.serviceWorker.ready,
+                    new Promise(resolve => setTimeout(() => resolve(null), 3000))
+                ]);
+                if (registration?.sync) {
+                    try {
+                        await registration.sync.register('sync-mutations');
+                    } catch (e) {
+                        console.log('[Sync] Background sync not supported yet:', e);
+                    }
+                }
             } catch (e) {
-                console.log('[Sync] Background sync not supported yet:', e);
+                console.log('[Sync] Background sync unavailable:', e);
             }
         }
 
