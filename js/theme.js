@@ -8,11 +8,37 @@ export class Theme {
         this.mediaQuery = null;
     }
 
+    /**
+     * Accepts the canonical raw values ('light' | 'dark' | 'system') and
+     * legacy values that were JSON-encoded (e.g. '"dark"') by older builds.
+     */
+    static normalizeTheme(value) {
+        let theme = value;
+        for (let i = 0; i < 2 && typeof theme === 'string'; i++) {
+            const trimmed = theme.trim();
+            if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+                try {
+                    theme = JSON.parse(trimmed);
+                } catch (_) {
+                    theme = trimmed.slice(1, -1);
+                }
+            } else {
+                theme = trimmed;
+                break;
+            }
+        }
+        return ['light', 'dark', 'system'].includes(theme) ? theme : 'system';
+    }
+
     async init(app) {
         this.app = app;
 
-        // Load saved theme
-        const savedTheme = localStorage.getItem('xynra_theme') || 'system';
+        // Load saved theme (normalize legacy quoted values and heal storage)
+        const stored = localStorage.getItem('xynra_theme');
+        const savedTheme = Theme.normalizeTheme(stored);
+        if (stored !== null && stored !== savedTheme) {
+            try { localStorage.setItem('xynra_theme', savedTheme); } catch (_) { /* ignore */ }
+        }
         this.setTheme(savedTheme, false);
 
         // Listen for system theme changes
@@ -50,6 +76,13 @@ export class Theme {
         if (persist) {
             localStorage.setItem('xynra_theme', theme);
         }
+
+        // Keep the in-memory app state in sync (StateManager no longer writes
+        // the xynra_theme storage key; Theme owns it).
+        try {
+            const state = this.app?.modules?.state;
+            if (state?.state instanceof Map) state.set('theme', theme);
+        } catch (_) { /* ignore */ }
 
         this.applyTheme();
         this.app.emit('theme:change', { theme: this.currentTheme, resolved: this.getResolvedTheme() });

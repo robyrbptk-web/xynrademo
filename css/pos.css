@@ -1559,37 +1559,35 @@
 }
 
 /* ===== Dark Mode Contrast Adjustments ===== */
-@media (prefers-color-scheme: dark) {
-    .pos-type-badge,
-    .product-price,
-    .cart-item-price,
-    #grand-total,
-    .payment-option input:checked + .payment-option-content,
-    .cash-quick-btn {
+:where(html.dark) .pos-type-badge,
+:where(html.dark) .product-price,
+:where(html.dark) .cart-item-price,
+:where(html.dark) #grand-total,
+:where(html.dark) .payment-option input:checked + .payment-option-content,
+:where(html.dark) .cash-quick-btn {
         color: var(--color-primary-300);
     }
 
-    .product-thumb,
-    .customer-trigger.has-customer .customer-trigger-icon,
-    .customer-option-avatar {
+:where(html.dark) .product-thumb,
+:where(html.dark) .customer-trigger.has-customer .customer-trigger-icon,
+:where(html.dark) .customer-option-avatar {
         color: var(--color-primary-300);
     }
 
-    .product-stock.low,
-    .product-thumb.snack {
+:where(html.dark) .product-stock.low,
+:where(html.dark) .product-thumb.snack {
         color: var(--color-warning-400);
     }
 
-    .product-stock.empty,
-    .cart-item-remove:hover,
-    .txn-clear-btn:hover {
+:where(html.dark) .product-stock.empty,
+:where(html.dark) .cart-item-remove:hover,
+:where(html.dark) .txn-clear-btn:hover {
         color: var(--color-error-400);
     }
 
-    #change-amount {
+:where(html.dark) #change-amount {
         color: var(--color-success-400);
     }
-}
 
 /* ===== Responsive POS ===== */
 @media (max-width: 1023px) and (min-width: 768px) {

@@ -790,7 +790,7 @@ export class Inventory {
             try {
                 await this.api.adjustStock(productId, adjustment);
                 this.renderTable();
-                this.notification.success(`Stok diperbarui: ${adjustment > 0 ? '+' : ''}${adjustment}`);
+                this.notification.success(`Stok diperbarui: ${adjustment > 0 ? '+' : ''}${adjustment}`, undefined, { category: 'inventory_adjustment' });
             } catch (error) {
                 this.notification.error('Gagal menyesuaikan stok');
             }

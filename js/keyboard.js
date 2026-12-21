@@ -218,8 +218,9 @@ export class KeyboardShortcuts {
         // Close sidebar on mobile
         this.app.closeSidebar();
 
-        // Clear POS selection
-        if (this.app.currentPage === 'pos') {
+        // Clear POS selection (grid POS does not track a selected line; guard
+        // the optional hook so Escape never throws when it is absent)
+        if (this.app.currentPage === 'pos' && typeof this.pos?.clearSelection === 'function') {
             this.pos.clearSelection();
         }
     }

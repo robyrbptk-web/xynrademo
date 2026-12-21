@@ -357,11 +357,11 @@ export class Settings {
                 await this.api.updateUser(user.id, user);
                 const idx = this.users.findIndex(u => u.id === id);
                 if (idx >= 0) this.users[idx] = user;
-                this.notification.success('Pengguna diperbarui');
+                this.notification.success('Pengguna diperbarui', undefined, { category: 'user_activity' });
             } else {
                 await this.api.createUser(user);
                 this.users.push(user);
-                this.notification.success('Pengguna ditambahkan');
+                this.notification.success('Pengguna ditambahkan', undefined, { category: 'user_activity' });
             }
             
             this.modal.close('user-modal');
@@ -382,7 +382,7 @@ export class Settings {
                 await this.api.deleteUser(id);
                 this.users = this.users.filter(u => u.id !== id);
                 this.renderUsersTable();
-                this.notification.success('Pengguna dihapus');
+                this.notification.success('Pengguna dihapus', undefined, { category: 'user_activity' });
             } catch (error) {
                 this.notification.error('Gagal menghapus pengguna');
             }

@@ -455,8 +455,13 @@ export class POS {
         if (product) {
             this.addToCart(product);
             const barcodeEl = document.getElementById('barcode-input');
-        if (barcodeEl) barcodeEl.value = '';
-            this.notification.success(`Ditambahkan: ${product.name}`);
+            if (barcodeEl) barcodeEl.value = '';
+            this.notification.success(`Ditambahkan: ${product.name}`, undefined, {
+                tag: `pos-add-${product.id}`,
+                duration: 1500,
+                category: 'transaction_success',
+                skipCenter: true
+            });
         } else {
             this.notification.error('Produk tidak ditemukan');
         }
@@ -581,7 +586,12 @@ export class POS {
         this.saveCart();
         this.renderCart();
         this.updateTotals();
-        this.notification.success(`Ditambahkan: ${product.name}`);
+        this.notification.success(`Ditambahkan: ${product.name}`, undefined, {
+            tag: `pos-add-${product.id}`,
+            duration: 1500,
+            category: 'transaction_success',
+            skipCenter: true
+        });
     }
 
     removeFromCart(id) {
@@ -855,16 +865,27 @@ export class POS {
 
         this.processing = true;
         this.updateCheckoutState();
-        try {
-            await this.api.createTransaction(transaction);
-            // Transaction is safely saved first; notification/receipt handling
-            // below must never lose it or block the next customer.
+
+        // Persist the sale locally and finish the checkout flow. This runs both
+        // after a successful online save and after an offline queued save, so a
+        // cashier can always complete a transaction while the internet is down.
+        const finalizeSale = (offline) => {
             const existing = this.state.get('transactions');
             const history = Array.isArray(existing) ? [...existing] : [];
             if (!history.some(t => t && t.id === transaction.id)) history.push(transaction);
             this.state.set('transactions', history.slice(-200));
             this.state.set('pos.lastTransaction', transaction);
-            this.notification.saleCompleted(transaction);
+
+            if (offline) {
+                this.notification.success(
+                    'Transaksi tersimpan (offline)',
+                    `Transaksi #${transaction.id.slice(-6).toUpperCase()} akan disinkronkan saat online`,
+                    { tag: `sale-${transaction.id}`, category: 'transaction_success' }
+                );
+            } else {
+                this.notification.saleCompleted(transaction);
+            }
+
             try {
                 const receipt = this.receipt;
                 if (receipt) receipt.handleAfterSale(transaction);
@@ -873,9 +894,28 @@ export class POS {
                 this.notification.warning('Struk belum tercetak', 'Transaksi tersimpan dan dapat dicetak ulang dari Riwayat Transaksi.');
             }
             this.clearCart();
+        };
+
+        try {
+            await this.api.createTransaction(transaction);
+            // Transaction is safely saved first; notification/receipt handling
+            // below must never lose it or block the next customer.
+            finalizeSale(false);
         } catch (error) {
-            console.error('Payment error:', error);
-            this.notification.error('Gagal memproses pembayaran');
+            // Offline-first: API.request queues mutations made while offline and
+            // rejects with a queued marker. Treat that as a completed local sale
+            // instead of a failure so the cashier can keep serving customers.
+            const queuedOffline = error && (
+                error.data?.queued === true ||
+                error.status === 0 ||
+                (!navigator.onLine && /offline/i.test(error.message || ''))
+            );
+            if (queuedOffline) {
+                finalizeSale(true);
+            } else {
+                console.error('Payment error:', error);
+                this.notification.error('Gagal memproses pembayaran');
+            }
         } finally {
             this.processing = false;
             this.updateCheckoutState();

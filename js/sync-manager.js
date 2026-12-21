@@ -216,10 +216,10 @@ export class SyncManager {
             });
 
             if (syncedCount > 0 && this.notification) {
-                this.notification.success(`${syncedCount} transaksi disinkronkan`);
+                this.notification.success(`${syncedCount} transaksi disinkronkan`, undefined, { category: 'data_sync' });
             }
             if (failedCount > 0 && this.notification) {
-                this.notification.warning(`${failedCount} transaksi gagal, akan dicoba lagi`);
+                this.notification.warning(`${failedCount} transaksi gagal, akan dicoba lagi`, undefined, { category: 'data_sync' });
             }
 
         } catch (error) {

@@ -145,6 +145,50 @@ export class App {
             });
         }
 
+        // Notification Center
+        this.notifications = [];
+        this.notificationBadge = document.getElementById('notification-badge');
+        const notificationsBtn = document.getElementById('notifications-btn');
+        const notificationPanel = document.getElementById('notification-panel');
+
+        if (notificationsBtn) {
+            notificationsBtn.addEventListener('click', () => this.toggleNotificationPanel());
+        }
+
+        // Close notification panel on Escape
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                this.closeNotificationPanel();
+            }
+        });
+
+        // Close notification panel when clicking outside
+        document.addEventListener('click', (e) => {
+            if (notificationPanel && notificationPanel.classList.contains('open')) {
+                if (!notificationsBtn?.contains(e.target) && !notificationPanel.contains(e.target)) {
+                    this.closeNotificationPanel();
+                }
+            }
+        });
+
+        // Notification panel buttons
+        const markAllReadBtn = document.getElementById('mark-all-read-btn');
+        if (markAllReadBtn) {
+            markAllReadBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.markAllNotificationsRead();
+            });
+        }
+        const clearAllBtn = document.getElementById('clear-all-notifs-btn');
+        if (clearAllBtn) {
+            clearAllBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.clearAllNotifications();
+            });
+        }
+        // Hide the badge until a real notification exists (never show dummy counts).
+        this.updateNotificationBadge();
+
         // Logout is handled by Auth via delegated document click listener
 
         // Global search
@@ -659,6 +703,190 @@ export class App {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
+    }
+
+    // ===== Notification Center Methods =====
+
+    toggleNotificationPanel() {
+        const panel = document.getElementById('notification-panel');
+        const btn = document.getElementById('notifications-btn');
+        if (!panel) return;
+
+        const isOpen = panel.classList.contains('open');
+        if (isOpen) {
+            this.closeNotificationPanel();
+        } else {
+            panel.classList.add('open');
+            panel.setAttribute('aria-hidden', 'false');
+            btn?.setAttribute('aria-expanded', 'true');
+            this.renderNotificationPanel();
+        }
+    }
+
+    closeNotificationPanel() {
+        const panel = document.getElementById('notification-panel');
+        const btn = document.getElementById('notifications-btn');
+        if (!panel) return;
+        panel.classList.remove('open');
+        panel.setAttribute('aria-hidden', 'true');
+        btn?.setAttribute('aria-expanded', 'false');
+    }
+
+    addNotification(notification) {
+        const notif = {
+            id: notification.id || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            title: notification.title || 'Notifikasi',
+            message: notification.message || '',
+            category: notification.category || 'system',
+            time: notification.time || new Date().toISOString(),
+            read: notification.read || false,
+            action: notification.action || null
+        };
+
+        // Same id/tag replaces the previous entry so deduped events (e.g. repeated
+        // add-to-cart toasts or stock alerts) never create duplicate rows.
+        this.notifications = this.notifications.filter(n => n.id !== notif.id);
+        this.notifications.unshift(notif);
+
+        if (this.notifications.length > 100) {
+            this.notifications = this.notifications.slice(0, 100);
+        }
+
+        this.updateNotificationBadge();
+        if (document.getElementById('notification-panel')?.classList.contains('open')) {
+            this.renderNotificationPanel();
+        }
+    }
+
+    removeNotification(id) {
+        this.notifications = this.notifications.filter(n => n.id !== id);
+        this.updateNotificationBadge();
+        if (document.getElementById('notification-panel')?.classList.contains('open')) {
+            this.renderNotificationPanel();
+        }
+    }
+
+    markNotificationRead(id) {
+        const notif = this.notifications.find(n => n.id === id);
+        if (notif && !notif.read) {
+            notif.read = true;
+            this.updateNotificationBadge();
+            if (document.getElementById('notification-panel')?.classList.contains('open')) {
+                this.renderNotificationPanel();
+            }
+        }
+    }
+
+    markAllNotificationsRead() {
+        this.notifications.forEach(n => { n.read = true; });
+        this.updateNotificationBadge();
+        if (document.getElementById('notification-panel')?.classList.contains('open')) {
+            this.renderNotificationPanel();
+        }
+    }
+
+    clearAllNotifications() {
+        this.notifications = [];
+        this.updateNotificationBadge();
+        if (document.getElementById('notification-panel')?.classList.contains('open')) {
+            this.renderNotificationPanel();
+        }
+    }
+
+    updateNotificationBadge() {
+        const badge = document.getElementById('notification-badge');
+        const btn = document.getElementById('notifications-btn');
+        if (!badge) return;
+
+        const unreadCount = this.notifications.filter(n => !n.read).length;
+        if (unreadCount > 0) {
+            badge.textContent = unreadCount > 9 ? '9+' : String(unreadCount);
+            badge.style.display = 'flex';
+            btn?.setAttribute('aria-label', `Notifikasi (${unreadCount} belum dibaca)`);
+        } else {
+            badge.textContent = '';
+            badge.style.display = 'none';
+            btn?.setAttribute('aria-label', 'Notifikasi');
+        }
+    }
+
+    renderNotificationPanel() {
+        const list = document.getElementById('notification-panel-list');
+        if (!list) return;
+
+        const svgAttrs = 'viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+        const categoryIcons = {
+            transaction_success: `<svg ${svgAttrs}><polyline points="20 6 9 17 4 12"/></svg>`,
+            transaction_cancelled: `<svg ${svgAttrs}><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`,
+            low_stock: `<svg ${svgAttrs}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+            out_of_stock: `<svg ${svgAttrs}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>`,
+            stock_opname_completed: `<svg ${svgAttrs}><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14l2 2 4-4"/></svg>`,
+            inventory_adjustment: `<svg ${svgAttrs}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>`,
+            user_activity: `<svg ${svgAttrs}><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+            data_sync: `<svg ${svgAttrs}><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
+            system_info: `<svg ${svgAttrs}><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`
+        };
+
+        const categoryLabels = {
+            transaction_success: 'Transaksi Berhasil',
+            transaction_cancelled: 'Transaksi Dibatalkan',
+            low_stock: 'Stok Rendah',
+            out_of_stock: 'Stok Habis',
+            stock_opname_completed: 'Stock Opname Selesai',
+            inventory_adjustment: 'Penyesuaian Inventaris',
+            user_activity: 'Aktivitas Pengguna',
+            data_sync: 'Sinkronisasi Data',
+            system_info: 'Informasi Sistem'
+        };
+
+        if (this.notifications.length === 0) {
+            list.innerHTML = '<div class="notification-empty"><p>Belum ada notifikasi</p></div>';
+            return;
+        }
+
+        list.innerHTML = this.notifications.map(n => {
+            const icon = categoryIcons[n.category] || categoryIcons.system_info;
+            const label = categoryLabels[n.category] || n.category;
+            const time = new Date(n.time).toLocaleString('id-ID', {
+                day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+            });
+            const unreadClass = n.read ? '' : 'unread';
+            const safeId = this.escapeHtml(String(n.id));
+            return `<div class="notification-item ${unreadClass}" data-id="${safeId}" role="menuitem">
+                <div class="notification-item-icon ${unreadClass ? 'notification-item-unread' : ''}" aria-hidden="true">${icon}</div>
+                <div class="notification-item-content">
+                    <div class="notification-item-title">${this.escapeHtml(n.title)}</div>
+                    <div class="notification-item-message">${this.escapeHtml(n.message)}</div>
+                    <div class="notification-item-time">${time} &middot; ${this.escapeHtml(String(label))}</div>
+                </div>
+                <div class="notification-item-actions">
+                    ${!n.read ? '<button type="button" class="mark-read-btn" aria-label="Tandai dibaca">Tandai</button>' : ''}
+                    <button type="button" class="delete-notif-btn" aria-label="Hapus notifikasi"><svg viewBox="0 0 24 24" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+                </div>
+            </div>`;
+        }).join('');
+
+        list.querySelectorAll('.notification-item').forEach(item => {
+            item.addEventListener('click', (e) => {
+                if (e.target.closest('.mark-read-btn') || e.target.closest('.delete-notif-btn')) return;
+                const id = item.dataset.id;
+                this.markNotificationRead(id);
+            });
+        });
+        list.querySelectorAll('.mark-read-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const id = btn.closest('.notification-item')?.dataset.id;
+                if (id) this.markNotificationRead(id);
+            });
+        });
+        list.querySelectorAll('.delete-notif-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const id = btn.closest('.notification-item')?.dataset.id;
+                if (id) this.removeNotification(id);
+            });
+        });
     }
 
     // Event emitter methods

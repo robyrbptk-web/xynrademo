@@ -805,7 +805,7 @@ export class StockOpname {
             // Refresh the current session view so completed sessions become
             // read-only and the draft/complete buttons are hidden immediately.
             this.renderSession();
-            this.notification.success('Stock opname selesai. Stok diperbarui.');
+            this.notification.success('Stock opname selesai. Stok diperbarui.', undefined, { category: 'stock_opname_completed' });
 
             // Refresh inventory if available
             const inv = this.app?.modules?.inventory;

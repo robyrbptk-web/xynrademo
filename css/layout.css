@@ -78,6 +78,7 @@
         height: 100%;
         overflow: hidden;
         padding: 16px;
+        padding-bottom: 92px; /* reserved strip for POS toasts so they never cover the panels */
         max-width: none;
         margin: 0;
         width: auto;
@@ -87,6 +88,7 @@
 @media (min-width: 768px) and (max-width: 1023px) and (min-height: 520px) {
     .app-shell.pos-active > .main-content {
         padding: 12px;
+        padding-bottom: 92px;
     }
 }
 
@@ -365,12 +367,10 @@
     text-transform: capitalize;
 }
 
-@media (prefers-color-scheme: dark) {
-    .brand-badge {
+:where(html.dark) .brand-badge {
         background-color: var(--color-primary-900);
         color: var(--color-primary-200);
     }
-}
 
 /* Menu Toggle */
 .menu-toggle {
@@ -546,12 +546,10 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .search-result-icon {
+:where(html.dark) .search-result-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .search-result-content {
     flex: 1;
@@ -590,6 +588,7 @@
 }
 
 .icon-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -925,21 +924,21 @@
     50% { opacity: 0.5; }
 }
 
-@media (prefers-color-scheme: dark) {
-    .connection-status.online,
-    .connection-status.synced {
+:where(html.dark) .connection-status.online,
+:where(html.dark) .connection-status.synced {
         background-color: color-mix(in srgb, var(--color-success-500) 15%, transparent);
         color: var(--color-success-300);
     }
-    .connection-status.offline {
+
+:where(html.dark) .connection-status.offline {
         background-color: color-mix(in srgb, var(--color-warning-500) 15%, transparent);
         color: var(--color-warning-300);
     }
-    .connection-status.syncing {
+
+:where(html.dark) .connection-status.syncing {
         background-color: color-mix(in srgb, var(--color-info-500) 15%, transparent);
         color: var(--color-info-300);
     }
-}
 
 @media (max-width: 639px) {
     .connection-status .status-text {
@@ -947,11 +946,9 @@
     }
 }
 
-@media (prefers-color-scheme: dark) {
-    .dropdown-item.danger:hover {
+:where(html.dark) .dropdown-item.danger:hover {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
     }
-}
 
 /* ===== Sidebar ===== */
 .sidebar {
@@ -1019,12 +1016,10 @@
     color: var(--color-primary-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .nav-link.active {
+:where(html.dark) .nav-link.active {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .nav-link.active::before {
     content: '';
@@ -1092,11 +1087,9 @@
     background-color: var(--color-primary-100);
 }
 
-@media (prefers-color-scheme: dark) {
-    .app.sidebar-collapsed .nav-link.active {
+:where(html.dark) .app.sidebar-collapsed .nav-link.active {
         background-color: var(--color-primary-900);
     }
-}
 
 /* Sidebar Footer */
 .sidebar-footer {
@@ -1666,11 +1659,9 @@
     margin-bottom: var(--space-4);
 }
 
-@media (prefers-color-scheme: dark) {
-    .empty-state-icon {
+:where(html.dark) .empty-state-icon {
         color: var(--color-gray-700);
     }
-}
 
 .empty-state-title {
     font-size: var(--font-size-lg);
@@ -1966,5 +1957,372 @@
 
     .txn-detail-grid {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ===== Notification Center Panel ===== */
+.notification-panel {
+    position: fixed;
+    top: calc(var(--header-height) + var(--space-3));
+    right: var(--space-3);
+    width: min(380px, calc(100vw - 24px));
+    max-height: calc(100vh - var(--header-height) - var(--space-6));
+    background-color: var(--color-bg-elevated);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--color-shadow-xl);
+    display: none;
+    flex-direction: column;
+    z-index: var(--z-toast);
+    animation: slideInDown var(--transition-normal);
+    overflow: hidden;
+}
+
+.notification-panel.open {
+    display: flex;
+}
+
+.notification-panel-header {
+    padding: var(--space-4);
+    border-bottom: 1px solid var(--color-border-light);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.notification-panel-header h3 {
+    margin: 0;
+    font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-text-primary);
+}
+
+.notification-panel-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-2);
+}
+
+.notification-item {
+    display: flex;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border-light);
+    cursor: pointer;
+    transition: background-color var(--transition-fast);
+    align-items: flex-start;
+}
+
+.notification-item:hover {
+    background-color: var(--color-bg-hover);
+}
+
+.notification-item.unread {
+    background-color: var(--color-brand-red-soft);
+    border-left: 3px solid var(--color-brand-red);
+}
+
+.notification-item.unread:hover {
+    background-color: var(--color-bg-hover);
+}
+
+.notification-item-icon {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    flex-shrink: 0;
+    background-color: var(--color-bg-secondary);
+    color: var(--color-text-tertiary);
+}
+
+.notification-item-icon.notification-item-unread {
+    background-color: var(--color-brand-red);
+    color: var(--color-text-inverse);
+}
+
+.notification-item-icon svg {
+    display: block;
+    flex-shrink: 0;
+}
+
+.notification-empty {
+    padding: var(--space-6) var(--space-4);
+    text-align: center;
+}
+
+.notification-empty p {
+    margin: 0;
+    font-size: var(--font-size-sm);
+    color: var(--color-text-tertiary);
+}
+
+.notification-item-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.notification-item-title {
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-text-primary);
+    margin-bottom: 2px;
+    overflow-wrap: anywhere;
+}
+
+.notification-item-message {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-secondary);
+    margin-bottom: 4px;
+    overflow-wrap: anywhere;
+}
+
+.notification-item-time {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-tertiary);
+}
+
+.notification-item-actions {
+    display: flex;
+    gap: var(--space-1);
+    margin-left: auto;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.notification-item-actions button {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-tertiary);
+    background-color: transparent;
+    transition: all var(--transition-fast);
+}
+
+.notification-item-actions .delete-notif-btn {
+    width: 28px;
+    padding: 0;
+}
+
+.notification-item-actions .mark-read-btn {
+    color: var(--color-text-link);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+}
+
+.notification-item-actions button:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-primary);
+}
+
+.notification-item-actions .mark-read-btn:hover {
+    color: var(--color-text-link-hover);
+}
+
+.notification-panel-footer {
+    padding: var(--space-3);
+    border-top: 1px solid var(--color-border-light);
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+.btn-link {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-text-link);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--transition-fast);
+}
+
+.btn-link:hover {
+    background-color: var(--color-bg-hover);
+    color: var(--color-text-link-hover);
+}
+
+.btn-link.danger {
+    color: var(--color-brand-red);
+}
+
+.btn-link.danger:hover {
+    background-color: var(--color-brand-red-soft);
+    color: var(--color-brand-red-dark);
+}
+
+@keyframes slideInDown {
+    from { opacity: 0; transform: translateY(-10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* Mobile responsive for notification panel */
+@media (max-width: 639px) {
+    .notification-panel {
+        top: calc(var(--header-height) + var(--space-2));
+        right: var(--space-2);
+        left: var(--space-2);
+        width: auto;
+    }
+}
+
+/* Badge animation */
+.notification-badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    min-width: 18px;
+    height: 18px;
+    background-color: var(--color-brand-red);
+    color: var(--color-text-inverse);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-bold);
+    border-radius: var(--radius-full);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    box-shadow: var(--color-shadow-md);
+    pointer-events: none;
+}
+
+/* ===== POS Toasts =====
+   Desktop/tablet: the POS main-content reserves a bottom strip (see the
+   pos-active rules above) and toasts dock inside it, side by side, so they
+   never overlap the catalog, cart, checkout, payment button or search boxes. */
+@media (min-width: 768px) and (min-height: 520px) {
+    .app-shell.pos-active ~ #toast-container {
+        top: auto;
+        right: var(--space-3);
+        bottom: var(--space-3);
+        left: var(--space-3);
+        width: auto;
+        max-width: none;
+        max-height: none;
+        flex-direction: row;
+        align-items: flex-end;
+        justify-content: flex-start;
+        gap: 8px;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast {
+        flex: 0 1 340px;
+        width: auto;
+        max-width: 340px;
+        min-width: 0;
+        padding: 8px 10px;
+        align-items: center;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-content {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-title {
+        margin: 0;
+        flex-shrink: 0;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-message {
+        margin: 0;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-action {
+        margin: 0;
+        flex-shrink: 0;
+        min-height: 24px;
+        padding: 3px 8px;
+    }
+}
+
+@media (min-width: 1024px) and (min-height: 520px) {
+    .app-shell.pos-active ~ #toast-container {
+        left: calc(var(--sidebar-width) + var(--space-4));
+    }
+
+    .app-shell.sidebar-collapsed.pos-active ~ #toast-container {
+        left: calc(var(--sidebar-collapsed-width) + var(--space-4));
+    }
+}
+
+/* Phone POS: a single compact toast sits in the top-bar band, above (never
+   over) the catalog, POS search, cart, checkout or payment controls. */
+@media (max-width: 767px) {
+    .app-shell.pos-active ~ #toast-container {
+        top: var(--space-1);
+        right: var(--space-2);
+        bottom: auto;
+        left: var(--space-2);
+        width: auto;
+        max-width: none;
+        max-height: calc(var(--header-height) - var(--space-2));
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+        overflow: hidden;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast {
+        width: 100%;
+        max-width: none;
+        min-height: 40px;
+        max-height: 44px;
+        padding: 6px 8px;
+        align-items: center;
+        gap: 8px;
+    }
+
+    /* Only the newest toast is visible in the narrow header band. */
+    .app-shell.pos-active ~ #toast-container .toast:not(:last-child) {
+        display: none;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-content {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-title,
+    .app-shell.pos-active ~ #toast-container .toast-message {
+        margin: 0;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-message {
+        flex: 1;
+    }
+
+    .app-shell.pos-active ~ #toast-container .toast-action {
+        margin: 0;
+        flex-shrink: 0;
+        min-height: 26px;
+        padding: 2px 8px;
     }
 }

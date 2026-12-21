@@ -343,12 +343,10 @@
     color: var(--color-primary-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .report-tab.active {
+:where(html.dark) .report-tab.active {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 /* ===== Report Content ===== */
 .report-content {
@@ -409,12 +407,10 @@
     color: var(--color-primary-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .summary-card-icon {
+:where(html.dark) .summary-card-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .summary-card-icon svg {
     width: 20px;
@@ -436,24 +432,20 @@
     color: var(--color-success-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .summary-card-trend.positive {
+:where(html.dark) .summary-card-trend.positive {
         background-color: color-mix(in srgb, var(--color-success-500) 15%, transparent);
         color: var(--color-success-400);
     }
-}
 
 .summary-card-trend.negative {
     background-color: var(--color-error-50);
     color: var(--color-error-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .summary-card-trend.negative {
+:where(html.dark) .summary-card-trend.negative {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         color: var(--color-error-400);
     }
-}
 
 .summary-card-value {
     font-size: var(--font-size-2xl);
@@ -660,36 +652,30 @@
     color: var(--color-success-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .product-performance-table .stock-status.ok {
+:where(html.dark) .product-performance-table .stock-status.ok {
         background-color: color-mix(in srgb, var(--color-success-500) 15%, transparent);
         color: var(--color-success-400);
     }
-}
 
 .product-performance-table .stock-status.low {
     background-color: var(--color-warning-50);
     color: var(--color-warning-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .product-performance-table .stock-status.low {
+:where(html.dark) .product-performance-table .stock-status.low {
         background-color: color-mix(in srgb, var(--color-warning-500) 15%, transparent);
         color: var(--color-warning-400);
     }
-}
 
 .product-performance-table .stock-status.empty {
     background-color: var(--color-error-50);
     color: var(--color-error-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .product-performance-table .stock-status.empty {
+:where(html.dark) .product-performance-table .stock-status.empty {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         color: var(--color-error-400);
     }
-}
 
 /* ===== Customer Report ===== */
 .customer-insights {
@@ -747,12 +733,10 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .customer-list-avatar {
+:where(html.dark) .customer-list-avatar {
         background: linear-gradient(135deg, var(--color-primary-900), var(--color-accent-900));
         color: var(--color-primary-400);
     }
-}
 
 .customer-list-info {
     flex: 1;
@@ -832,16 +816,15 @@
     background-color: var(--color-success-200);
 }
 
-@media (prefers-color-scheme: dark) {
-    .export-btn.csv {
+:where(html.dark) .export-btn.csv {
         background-color: color-mix(in srgb, var(--color-success-500) 15%, transparent);
         border-color: var(--color-success-800);
         color: var(--color-success-400);
     }
-    .export-btn.csv:hover {
+
+:where(html.dark) .export-btn.csv:hover {
         background-color: color-mix(in srgb, var(--color-success-500) 25%, transparent);
     }
-}
 
 .export-btn.pdf {
     background-color: var(--color-error-100);
@@ -853,16 +836,15 @@
     background-color: var(--color-error-200);
 }
 
-@media (prefers-color-scheme: dark) {
-    .export-btn.pdf {
+:where(html.dark) .export-btn.pdf {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         border-color: var(--color-error-800);
         color: var(--color-error-400);
     }
-    .export-btn.pdf:hover {
+
+:where(html.dark) .export-btn.pdf:hover {
         background-color: color-mix(in srgb, var(--color-error-500) 25%, transparent);
     }
-}
 
 .export-btn.excel {
     background-color: var(--color-primary-100);
@@ -874,16 +856,15 @@
     background-color: var(--color-primary-200);
 }
 
-@media (prefers-color-scheme: dark) {
-    .export-btn.excel {
+:where(html.dark) .export-btn.excel {
         background-color: var(--color-primary-900);
         border-color: var(--color-primary-800);
         color: var(--color-primary-300);
     }
-    .export-btn.excel:hover {
+
+:where(html.dark) .export-btn.excel:hover {
         background-color: var(--color-primary-800);
     }
-}
 
 /* ===== Print Styles for Reports ===== */
 @media print {

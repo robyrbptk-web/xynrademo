@@ -57,7 +57,7 @@ export class Notification {
             message = title;
             title = defaultTitles[type] || '';
         }
-        const { duration = 5000, sound = true, persistent = false, action, tag, browser, ...rest } = options;
+        const { duration = 5000, sound = true, persistent = false, action, tag, browser, skipCenter = false, ...rest } = options;
 
         // Play sound
         if (sound && this.app.modules.state.get('settings.soundEnabled') !== false) {
@@ -70,10 +70,31 @@ export class Notification {
         }
 
         // Show small, non-blocking in-app toast (action/tag forwarded).
-        return this.app.modules.ui.showToast(type, title, message, persistent ? 0 : duration, {
+        const toast = this.app.modules.ui.showToast(type, title, message, persistent ? 0 : duration, {
             action,
             tag
         });
+
+        // Register notification in Notification Center for history panel.
+        const categoryMap = {
+            success: 'system_info',
+            error: 'system_info',
+            warning: 'system_info',
+            info: 'system_info'
+        };
+        const category = options.category || categoryMap[type] || 'system_info';
+        if (!skipCenter && this.app && typeof this.app.addNotification === 'function') {
+            this.app.addNotification({
+                id: tag || `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                title,
+                message,
+                category,
+                read: false,
+                time: new Date().toISOString()
+            });
+        }
+
+        return toast;
     }
 
     showBrowserNotification(title, message, options = {}) {
@@ -135,6 +156,7 @@ export class Notification {
             `Transaksi #${transaction.id.slice(-6).toUpperCase()} - ${this.app.modules.ui.formatCurrency(transaction.total)}`,
             {
                 tag: `sale-${transaction.id}`,
+                category: 'transaction_success',
                 action: {
                     label: 'Lihat',
                     onClick: () => {
@@ -150,7 +172,7 @@ export class Notification {
         return this.warning(
             'Stok Menipis',
             `${product.name} tersisa ${product.stock} unit`,
-            { tag: `lowstock-${product.id}`, persistent: true, action: () => this.app.navigateTo('inventory') }
+            { tag: `lowstock-${product.id}`, category: 'low_stock', persistent: true, action: () => this.app.navigateTo('inventory') }
         );
     }
 
@@ -158,21 +180,23 @@ export class Notification {
         return this.error(
             'Stok Habis',
             `${product.name} telah habis`,
-            { tag: `outofstock-${product.id}`, persistent: true, action: () => this.app.navigateTo('inventory') }
+            { tag: `outofstock-${product.id}`, category: 'out_of_stock', persistent: true, action: () => this.app.navigateTo('inventory') }
         );
     }
 
     syncCompleted(count) {
         return this.info(
             'Sinkronisasi Selesai',
-            `${count} data telah disinkronkan`
+            `${count} data telah disinkronkan`,
+            { category: 'data_sync' }
         );
     }
 
     backupCompleted() {
         return this.success(
             'Backup Berhasil',
-            'Data telah dibackup ke cloud'
+            'Data telah dibackup ke cloud',
+            { category: 'system_info' }
         );
     }
 
@@ -180,7 +204,7 @@ export class Notification {
         return this.info(
             'Update Tersedia',
             'Versi baru XYNRA SYSTEM siap diinstall',
-            { persistent: true, action: () => window.location.reload() }
+            { persistent: true, category: 'system_info', action: () => window.location.reload() }
         );
     }
 }

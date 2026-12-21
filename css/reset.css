@@ -149,12 +149,10 @@ td {
     color: var(--color-primary-900);
 }
 
-@media (prefers-color-scheme: dark) {
-    ::selection {
+:where(html.dark) ::selection {
         background-color: var(--color-primary-800);
         color: var(--color-primary-100);
     }
-}
 
 /* Focus visible polyfill */
 :focus:not(:focus-visible) {

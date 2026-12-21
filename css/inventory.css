@@ -71,48 +71,40 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .inventory-stat-icon {
+:where(html.dark) .inventory-stat-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .inventory-stat-icon.warning {
     background-color: var(--color-warning-100);
     color: var(--color-warning-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .inventory-stat-icon.warning {
+:where(html.dark) .inventory-stat-icon.warning {
         background-color: color-mix(in srgb, var(--color-warning-500) 15%, transparent);
         color: var(--color-warning-400);
     }
-}
 
 .inventory-stat-icon.error {
     background-color: var(--color-error-100);
     color: var(--color-error-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .inventory-stat-icon.error {
+:where(html.dark) .inventory-stat-icon.error {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         color: var(--color-error-400);
     }
-}
 
 .inventory-stat-icon.success {
     background-color: var(--color-success-100);
     color: var(--color-success-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .inventory-stat-icon.success {
+:where(html.dark) .inventory-stat-icon.success {
         background-color: color-mix(in srgb, var(--color-success-500) 15%, transparent);
         color: var(--color-success-400);
     }
-}
 
 .inventory-stat-icon svg {
     width: 28px;
@@ -250,21 +242,17 @@
     background-color: var(--color-warning-50);
 }
 
-@media (prefers-color-scheme: dark) {
-    .inventory-table tbody tr.low-stock {
+:where(html.dark) .inventory-table tbody tr.low-stock {
         background-color: color-mix(in srgb, var(--color-warning-500) 5%, transparent);
     }
-}
 
 .inventory-table tbody tr.out-of-stock {
     background-color: var(--color-error-50);
 }
 
-@media (prefers-color-scheme: dark) {
-    .inventory-table tbody tr.out-of-stock {
+:where(html.dark) .inventory-table tbody tr.out-of-stock {
         background-color: color-mix(in srgb, var(--color-error-500) 5%, transparent);
     }
-}
 
 /* Product Cell */
 .product-cell {
@@ -357,36 +345,30 @@
     color: var(--color-success-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .stock-status.ok {
+:where(html.dark) .stock-status.ok {
         background-color: color-mix(in srgb, var(--color-success-500) 15%, transparent);
         color: var(--color-success-400);
     }
-}
 
 .stock-status.low {
     background-color: var(--color-warning-50);
     color: var(--color-warning-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .stock-status.low {
+:where(html.dark) .stock-status.low {
         background-color: color-mix(in srgb, var(--color-warning-500) 15%, transparent);
         color: var(--color-warning-400);
     }
-}
 
 .stock-status.empty {
     background-color: var(--color-error-50);
     color: var(--color-error-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .stock-status.empty {
+:where(html.dark) .stock-status.empty {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         color: var(--color-error-400);
     }
-}
 
 /* Price Cell */
 .price-cell {
@@ -466,13 +448,11 @@
     color: var(--color-primary-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .category-item.active {
+:where(html.dark) .category-item.active {
         background-color: var(--color-primary-900);
         border-color: var(--color-primary-800);
         color: var(--color-primary-300);
     }
-}
 
 .category-icon {
     width: 32px;
@@ -491,12 +471,10 @@
     color: var(--color-primary-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .category-item.active .category-icon {
+:where(html.dark) .category-item.active .category-icon {
         background-color: var(--color-primary-800);
         color: var(--color-primary-400);
     }
-}
 
 .category-icon svg {
     width: 18px;
@@ -650,16 +628,15 @@
     background-color: var(--color-error-100);
 }
 
-@media (prefers-color-scheme: dark) {
-    .image-remove-btn {
+:where(html.dark) .image-remove-btn {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         border-color: var(--color-error-800);
         color: var(--color-error-400);
     }
-    .image-remove-btn:hover {
+
+:where(html.dark) .image-remove-btn:hover {
         background-color: color-mix(in srgb, var(--color-error-500) 25%, transparent);
     }
-}
 
 /* Variants */
 .variants-list {
@@ -720,16 +697,15 @@
     background-color: var(--color-primary-100);
 }
 
-@media (prefers-color-scheme: dark) {
-    .add-variant-btn {
+:where(html.dark) .add-variant-btn {
         background-color: var(--color-primary-900);
         border-color: var(--color-primary-800);
         color: var(--color-primary-300);
     }
-    .add-variant-btn:hover {
+
+:where(html.dark) .add-variant-btn:hover {
         background-color: var(--color-primary-800);
     }
-}
 
 /* ===== Stock Opname Styles ===== */
 .stock-opname-page {
@@ -890,12 +866,10 @@
     border-color: var(--color-primary-300);
 }
 
-@media (prefers-color-scheme: dark) {
-    .session-table .qty-input.changed {
+:where(html.dark) .session-table .qty-input.changed {
         background-color: var(--color-primary-900);
         border-color: var(--color-primary-700);
     }
-}
 
 .session-table .diff-cell {
     font-family: var(--font-family-mono);
@@ -963,12 +937,10 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .history-icon {
+:where(html.dark) .history-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .history-icon svg {
     width: 22px;

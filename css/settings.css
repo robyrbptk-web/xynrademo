@@ -75,13 +75,11 @@
     color: var(--color-primary-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .settings-nav-item.active {
+:where(html.dark) .settings-nav-item.active {
         background-color: var(--color-primary-900);
         border-color: var(--color-primary-800);
         color: var(--color-primary-300);
     }
-}
 
 .settings-nav-icon {
     width: 20px;
@@ -103,12 +101,10 @@
     border-radius: var(--radius-full);
 }
 
-@media (prefers-color-scheme: dark) {
-    .settings-nav-badge {
+:where(html.dark) .settings-nav-badge {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         color: var(--color-error-400);
     }
-}
 
 /* ===== Settings Content ===== */
 .settings-content {
@@ -239,11 +235,9 @@
     background-color: var(--color-primary-50);
 }
 
-@media (prefers-color-scheme: dark) {
-    .business-type-option input:checked + .business-type-card {
+:where(html.dark) .business-type-option input:checked + .business-type-card {
         background-color: var(--color-primary-900);
     }
-}
 
 .business-type-card:hover {
     border-color: var(--color-border-default);
@@ -265,12 +259,10 @@
     color: var(--color-primary-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .business-type-option input:checked + .business-type-card .business-type-icon {
+:where(html.dark) .business-type-option input:checked + .business-type-card .business-type-icon {
         background-color: var(--color-primary-800);
         color: var(--color-primary-400);
     }
-}
 
 .business-type-icon svg {
     width: 28px;
@@ -418,16 +410,15 @@
     background-color: var(--color-primary-100);
 }
 
-@media (prefers-color-scheme: dark) {
-    .add-tax-btn {
+:where(html.dark) .add-tax-btn {
         background-color: var(--color-primary-900);
         border-color: var(--color-primary-800);
         color: var(--color-primary-300);
     }
-    .add-tax-btn:hover {
+
+:where(html.dark) .add-tax-btn:hover {
         background-color: var(--color-primary-800);
     }
-}
 
 /* ===== Payment Methods ===== */
 .payment-methods-grid {
@@ -474,12 +465,10 @@
     color: var(--color-primary-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .payment-method-toggle.active .payment-method-icon {
+:where(html.dark) .payment-method-toggle.active .payment-method-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-400);
     }
-}
 
 .payment-method-icon svg {
     width: 22px;
@@ -509,20 +498,20 @@
 }
 
 .print-preview {
-    background-color: white;
+    background-color: var(--color-bg-elevated);
     border: 1px solid var(--color-border-light);
     border-radius: var(--radius-lg);
     padding: var(--space-4);
     font-family: var(--font-family-mono);
     font-size: 12px;
     line-height: 1.5;
-    color: #000;
+    color: var(--color-text-primary);
     max-width: 320px;
 }
 
 .print-preview-header {
     text-align: center;
-    border-bottom: 1px dashed #000;
+    border-bottom: 1px dashed var(--color-border-default);
     padding-bottom: var(--space-3);
     margin-bottom: var(--space-3);
 }
@@ -548,7 +537,7 @@
 }
 
 .print-preview-totals {
-    border-top: 1px dashed #000;
+    border-top: 1px dashed var(--color-border-default);
     padding-top: var(--space-2);
 }
 
@@ -561,7 +550,7 @@
 .print-preview-grand-total {
     font-weight: bold;
     font-size: 14px;
-    border-top: 1px solid #000;
+    border-top: 1px solid var(--color-border-default);
     margin-top: 8px;
     padding-top: 8px;
 }
@@ -570,7 +559,7 @@
     text-align: center;
     font-size: 10px;
     margin-top: var(--space-3);
-    border-top: 1px dashed #000;
+    border-top: 1px dashed var(--color-border-default);
     padding-top: var(--space-2);
 }
 
@@ -653,48 +642,40 @@
     color: var(--color-accent-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .user-role-badge.owner {
+:where(html.dark) .user-role-badge.owner {
         background-color: var(--color-accent-900);
         color: var(--color-accent-300);
     }
-}
 
 .user-role-badge.admin {
     background-color: var(--color-primary-100);
     color: var(--color-primary-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .user-role-badge.admin {
+:where(html.dark) .user-role-badge.admin {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .user-role-badge.cashier {
     background-color: var(--color-info-100);
     color: var(--color-info-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .user-role-badge.cashier {
+:where(html.dark) .user-role-badge.cashier {
         background-color: color-mix(in srgb, var(--color-info-500) 15%, transparent);
         color: var(--color-info-400);
     }
-}
 
 .user-role-badge.manager {
     background-color: var(--color-warning-100);
     color: var(--color-warning-700);
 }
 
-@media (prefers-color-scheme: dark) {
-    .user-role-badge.manager {
+:where(html.dark) .user-role-badge.manager {
         background-color: color-mix(in srgb, var(--color-warning-500) 15%, transparent);
         color: var(--color-warning-400);
     }
-}
 
 .user-status {
     display: inline-flex;
@@ -756,12 +737,10 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .notification-icon {
+:where(html.dark) .notification-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .notification-icon svg {
     width: 20px;
@@ -882,12 +861,10 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .backup-icon {
+:where(html.dark) .backup-icon {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .backup-icon svg {
     width: 20px;
@@ -934,15 +911,14 @@
     border-color: var(--color-error-200);
 }
 
-@media (prefers-color-scheme: dark) {
-    .danger-zone {
+:where(html.dark) .danger-zone {
         border-color: var(--color-error-800) !important;
     }
-    .danger-zone .settings-card-header {
+
+:where(html.dark) .danger-zone .settings-card-header {
         background-color: color-mix(in srgb, var(--color-error-500) 10%, transparent);
         border-color: var(--color-error-800);
     }
-}
 
 .danger-zone-title {
     display: flex;
@@ -991,16 +967,15 @@
     background-color: var(--color-error-200);
 }
 
-@media (prefers-color-scheme: dark) {
-    .danger-action-btn {
+:where(html.dark) .danger-action-btn {
         background-color: color-mix(in srgb, var(--color-error-500) 15%, transparent);
         border-color: var(--color-error-800);
         color: var(--color-error-400);
     }
-    .danger-action-btn:hover {
+
+:where(html.dark) .danger-action-btn:hover {
         background-color: color-mix(in srgb, var(--color-error-500) 25%, transparent);
     }
-}
 
 /* ===== Responsive Settings ===== */
 @media (max-width: 1023px) {
@@ -1153,13 +1128,11 @@
         font-weight: var(--font-weight-semibold);
     }
     
-    @media (prefers-color-scheme: dark) {
-        .settings-tab.active {
+    :where(html.dark) .settings-tab.active {
             background-color: color-mix(in srgb, var(--color-primary-500) 16%, transparent);
             border-color: var(--color-primary-800);
             color: var(--color-primary-300);
         }
-    }
     
     .settings-tab:focus-visible {
         outline: 2px solid var(--color-border-focus);
@@ -1269,13 +1242,11 @@
     font-weight: var(--font-weight-semibold);
 }
 
-@media (prefers-color-scheme: dark) {
-    .settings-tab.active {
+:where(html.dark) .settings-tab.active {
         background-color: color-mix(in srgb, var(--color-primary-500) 16%, transparent);
         border-color: var(--color-primary-800);
         color: var(--color-primary-300);
     }
-}
 
 .settings-tab:focus-visible {
     outline: 2px solid var(--color-border-focus);
@@ -1367,11 +1338,9 @@
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary-500) 35%, transparent);
 }
 
-@media (prefers-color-scheme: dark) {
-    .receipt-mode-option.active {
+:where(html.dark) .receipt-mode-option.active {
         background-color: color-mix(in srgb, var(--color-primary-500) 14%, transparent);
     }
-}
 
 .receipt-mode-option input {
     width: 16px;
@@ -1519,8 +1488,8 @@
     flex-shrink: 0;
     max-width: 100%;
     height: max-content;
-    background: #ffffff;
-    color: #000000;
+    background: var(--color-bg-elevated);
+    color: var(--color-text-primary);
     border-radius: 2px;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
     font-family: 'Courier New', Courier, monospace;
@@ -1533,7 +1502,7 @@
 .receipt-preview-paper .receipt-store-name { font-size: 1.3em; font-weight: 700; margin-bottom: 2px; }
 .receipt-preview-paper .receipt-store-line { font-size: 0.92em; }
 .receipt-preview-paper .receipt-header-note { margin-top: 4px; font-size: 0.92em; }
-.receipt-preview-paper .receipt-divider { border-top: 1px dashed #000000; margin: 7px 0; }
+.receipt-preview-paper .receipt-divider { border-top: 1px dashed var(--color-border-default); margin: 7px 0; }
 .receipt-preview-paper .receipt-row,
 .receipt-preview-paper .receipt-item-main { display: flex; justify-content: space-between; gap: 8px; }
 .receipt-preview-paper .receipt-row { margin: 2px 0; }

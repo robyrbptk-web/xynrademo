@@ -76,10 +76,23 @@
                         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                         <span class="btn-label">Jual</span>
                     </button>
-                    <button class="icon-btn" id="notifications-btn" aria-label="Notifikasi" aria-haspopup="true">
+                    <button class="icon-btn" id="notifications-btn" aria-label="Notifikasi" aria-haspopup="true" aria-expanded="false">
                         <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-                        <span class="notification-badge" id="notification-badge" aria-label="3 notifikasi baru">3</span>
+                        <span class="notification-badge" id="notification-badge" aria-label="Notifikasi baru" style="display: none;"></span>
                     </button>
+                    <!-- Notification Center Panel -->
+                    <div id="notification-panel" class="notification-panel" role="menu" aria-label="Pusat Notifikasi" aria-hidden="true">
+                        <div class="notification-panel-header">
+                            <h3>Pusat Notifikasi</h3>
+                            <button type="button" id="mark-all-read-btn" class="btn-link">Tandai semua dibaca</button>
+                        </div>
+                        <div class="notification-panel-list" id="notification-panel-list">
+                            <!-- Notifikasi akan diisi secara dinamis -->
+                        </div>
+                        <div class="notification-panel-footer">
+                            <button type="button" id="clear-all-notifs-btn" class="btn-link danger">Hapus semua</button>
+                        </div>
+                    </div>
                     <button class="icon-btn" id="theme-toggle" aria-label="Toggle tema gelap/terang">
                         <svg class="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><line x1="12" y1="1" x2="12" y2="3" stroke="currentColor" stroke-width="2"/><line x1="12" y1="21" x2="12" y2="23" stroke="currentColor" stroke-width="2"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64" stroke="currentColor" stroke-width="2"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78" stroke="currentColor" stroke-width="2"/><line x1="1" y1="12" x2="3" y2="12" stroke="currentColor" stroke-width="2"/><line x1="21" y1="12" x2="23" y2="12" stroke="currentColor" stroke-width="2"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36" stroke="currentColor" stroke-width="2"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22" stroke="currentColor" stroke-width="2"/></svg>
                         <svg class="moon-icon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="none" stroke="currentColor" stroke-width="2"/></svg>

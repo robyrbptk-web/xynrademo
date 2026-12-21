@@ -493,30 +493,25 @@
 }
 
 /* ===== Dark Mode Specific Adjustments ===== */
-@media (prefers-color-scheme: dark) {
-    /* Ensure proper contrast for form elements */
-    .form-input,
-    .form-select,
-    .form-textarea {
+:where(html.dark) .form-input,
+:where(html.dark) .form-select,
+:where(html.dark) .form-textarea {
         background-color: var(--color-bg-secondary);
     }
 
-    .form-input:disabled,
-    .form-select:disabled,
-    .form-textarea:disabled {
+:where(html.dark) .form-input:disabled,
+:where(html.dark) .form-select:disabled,
+:where(html.dark) .form-textarea:disabled {
         background-color: var(--color-bg-tertiary);
     }
 
-    /* Table hover states */
-    .table tbody tr:hover {
+:where(html.dark) .table tbody tr:hover {
         background-color: var(--color-bg-tertiary);
     }
 
-    /* Modal backdrop */
-    .modal-backdrop {
+:where(html.dark) .modal-backdrop {
         background-color: rgba(0, 0, 0, 0.8);
     }
-}
 
 /* ===== RTL Support (Future) ===== */
 [dir="rtl"] {

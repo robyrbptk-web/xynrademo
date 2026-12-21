@@ -145,12 +145,10 @@
     color: var(--color-primary-600);
 }
 
-@media (prefers-color-scheme: dark) {
-    .quick-action-icon {
+:where(html.dark) .quick-action-icon {
         background: linear-gradient(135deg, var(--color-primary-900), var(--color-accent-900));
         color: var(--color-primary-400);
     }
-}
 
 .quick-action-icon svg {
     width: 28px;
@@ -217,12 +215,10 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .transaction-avatar {
+:where(html.dark) .transaction-avatar {
         background: linear-gradient(135deg, var(--color-primary-900), var(--color-accent-900));
         color: var(--color-primary-400);
     }
-}
 
 .transaction-avatar svg {
     width: 22px;
@@ -332,22 +328,20 @@
     flex-shrink: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-    .top-product-rank {
+:where(html.dark) .top-product-rank {
         background-color: var(--color-primary-900);
         color: var(--color-primary-300);
     }
-}
 
 .top-product-rank.gold { background-color: #fef3c7; color: #b45309; }
 .top-product-rank.silver { background-color: #e5e7eb; color: #6b7280; }
 .top-product-rank.bronze { background-color: #fef3c7; color: #92400e; }
 
-@media (prefers-color-scheme: dark) {
-    .top-product-rank.gold { background-color: #78350f; color: #fcd34d; }
-    .top-product-rank.silver { background-color: #374151; color: #d1d5db; }
-    .top-product-rank.bronze { background-color: #78350f; color: #fbbf24; }
-}
+:where(html.dark) .top-product-rank.gold { background-color: #78350f; color: #fcd34d; }
+
+:where(html.dark) .top-product-rank.silver { background-color: #374151; color: #d1d5db; }
+
+:where(html.dark) .top-product-rank.bronze { background-color: #78350f; color: #fbbf24; }
 
 .top-product-image {
     width: 44px;
@@ -439,12 +433,10 @@
     border-radius: var(--radius-full);
 }
 
-@media (prefers-color-scheme: dark) {
-    .low-stock-count {
+:where(html.dark) .low-stock-count {
         background-color: color-mix(in srgb, var(--color-warning-500) 15%, transparent);
         color: var(--color-warning-400);
     }
-}
 
 .low-stock-list {
     padding: var(--space-2);
@@ -636,11 +628,9 @@
     color: var(--color-gray-300);
 }
 
-@media (prefers-color-scheme: dark) {
-    .dashboard-empty svg {
+:where(html.dark) .dashboard-empty svg {
         color: var(--color-gray-700);
     }
-}
 
 .dashboard-empty-title {
     font-size: var(--font-size-lg);

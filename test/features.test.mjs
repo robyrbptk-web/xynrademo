@@ -765,3 +765,161 @@ test('responsive layout: mobile drawer opens/closes/navigates, desktop sidebar c
         ctx.cleanup();
     }
 });
+
+test('Notification Center: bell opens panel, tracks real events, mark read/all, delete, clear and dismiss', async () => {
+    const ctx = await bootApp({ hash: '#/dashboard', localStorage: adminSession() });
+    const { window, document, app } = ctx;
+    try {
+        await waitFor(() => app.currentPage === 'dashboard', 4000);
+        const badge = document.getElementById('notification-badge');
+        const btn = document.getElementById('notifications-btn');
+        const panel = document.getElementById('notification-panel');
+        assert.equal(badge.style.display, 'none', 'no dummy unread badge on boot');
+
+        btn.click();
+        assert.ok(panel.classList.contains('open'));
+        assert.equal(panel.getAttribute('aria-hidden'), 'false');
+        assert.equal(btn.getAttribute('aria-expanded'), 'true');
+        assert.match(document.getElementById('notification-panel-list').textContent, /Belum ada notifikasi/);
+
+        // Real events registered through the existing notification manager.
+        app.modules.notification.saleCompleted({ id: 'trx-notif-1', total: 25000 });
+        app.modules.notification.lowStock({ id: '1', name: 'Nasi Goreng', stock: 5 });
+        assert.equal(document.querySelectorAll('#notification-panel .notification-item').length, 2);
+        assert.equal(badge.style.display, 'flex');
+        assert.equal(badge.textContent, '2');
+        assert.match(document.querySelector('#notification-panel .notification-item-time').textContent, /Stok Rendah/);
+
+        // Same tag updates the existing row instead of duplicating it.
+        app.modules.notification.lowStock({ id: '1', name: 'Nasi Goreng', stock: 4 });
+        assert.equal(document.querySelectorAll('#notification-panel .notification-item').length, 2);
+
+        // Mark one as read.
+        document.querySelector('#notification-panel .mark-read-btn').click();
+        assert.equal(badge.textContent, '1');
+        assert.equal(document.querySelectorAll('#notification-panel .notification-item.unread').length, 1);
+
+        // Delete one row; the remaining unread badge stays accurate.
+        document.querySelector('#notification-panel .delete-notif-btn').click();
+        assert.equal(document.querySelectorAll('#notification-panel .notification-item').length, 1);
+        assert.equal(badge.textContent, '1');
+
+        // Mark all as read keeps the panel open and hides the badge.
+        app.addNotification({ id: 'n-info', title: 'Sinkronisasi selesai', message: 'Data tersinkron', category: 'data_sync' });
+        assert.equal(badge.textContent, '2');
+        document.getElementById('mark-all-read-btn').click();
+        assert.equal(badge.style.display, 'none');
+        assert.equal(document.querySelectorAll('#notification-panel .notification-item.unread').length, 0);
+        assert.ok(panel.classList.contains('open'));
+
+        // Clear all empties the list and keeps it open with the empty state.
+        document.getElementById('clear-all-notifs-btn').click();
+        assert.equal(document.querySelectorAll('#notification-panel .notification-item').length, 0);
+        assert.match(document.getElementById('notification-panel-list').textContent, /Belum ada notifikasi/);
+
+        // Clear leaves the panel open; Escape dismisses it.
+        assert.ok(panel.classList.contains('open'));
+        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        assert.equal(panel.classList.contains('open'), false);
+        assert.equal(btn.getAttribute('aria-expanded'), 'false');
+        // Bell reopens; outside click dismisses.
+        btn.click();
+        assert.ok(panel.classList.contains('open'));
+        document.body.click();
+        assert.equal(panel.classList.contains('open'), false);
+
+        assert.deepEqual(unexpectedErrors(ctx), []);
+    } finally {
+        ctx.cleanup();
+    }
+});
+
+test('POS offline-first: queued transaction is stored locally, clears cart and confirms offline save', async () => {
+    const ctx = await bootApp({ hash: '#/pos', localStorage: adminSession() });
+    const { window, document, app } = ctx;
+    const popup = stubPopup(window);
+    try {
+        await waitFor(() => app.currentPage === 'pos' && document.querySelectorAll('#product-grid .product-card').length === 10, 4000);
+        const pos = app.modules.pos;
+
+        document.querySelector('#product-grid .product-card[data-id="1"]').click();
+        await waitFor(() => pos.cart.length === 1);
+        setValue(document, 'cash-received', '100000').dispatchEvent(new window.Event('input', { bubbles: true }));
+
+        // Simulate api.request's offline branch: the mutation is queued and
+        // rejected with APIError(0, 'Offline - request queued', { queued: true }).
+        const originalCreate = pos.api.createTransaction;
+        let attempts = 0;
+        pos.api.createTransaction = () => {
+            attempts++;
+            return Promise.reject(Object.assign(new Error('Offline - request queued'), {
+                name: 'APIError',
+                status: 0,
+                data: { queued: true }
+            }));
+        };
+
+        const payBtn = document.getElementById('process-payment');
+        payBtn.click();
+        await waitFor(() => pos.processing === false && pos.cart.length === 0 && attempts === 1, 3000);
+        pos.api.createTransaction = originalCreate;
+
+        assert.equal(payBtn.disabled, true);
+        assert.equal(payBtn.querySelector('.pay-label').textContent, 'Bayar Sekarang');
+        const history = app.modules.state.get('transactions') || [];
+        const saved = history[history.length - 1];
+        assert.ok(saved && saved.status === 'completed' && saved.total > 0, 'offline sale saved locally');
+        assert.equal(saved.items[0].name, 'Nasi Goreng');
+        await waitForToast(document, /Transaksi tersimpan \(offline\)/);
+        assert.ok(document.querySelectorAll('#toast-container .toast').length <= 3, 'toast queue stays bounded');
+
+        assert.deepEqual(unexpectedErrors(ctx), []);
+    } finally {
+        popup.restore();
+        ctx.cleanup();
+    }
+});
+
+test('Theme: toggle persists raw preference without state clobbering and normalizes legacy values', async () => {
+    const ctx = await bootApp({ hash: '#/dashboard', localStorage: adminSession() });
+    const { window, document, app } = ctx;
+    try {
+        await waitFor(() => app.currentPage === 'dashboard', 4000);
+        const theme = app.modules.theme;
+        const state = app.modules.state;
+
+        // Theme owns xynra_theme; StateManager must never JSON-encode over it.
+        assert.equal(state.persistenceKeys.includes('theme'), false);
+
+        theme.setTheme('dark', true);
+        assert.equal(window.localStorage.getItem('xynra_theme'), 'dark');
+        assert.equal(document.documentElement.classList.contains('dark'), true);
+        assert.equal(document.documentElement.classList.contains('light'), false);
+        assert.equal(state.get('theme'), 'dark');
+
+        // A debounced state persistence pass keeps the raw theme value intact.
+        state.set('lastVisitedPage', 'dashboard');
+        state.persistToStorage();
+        assert.equal(window.localStorage.getItem('xynra_theme'), 'dark');
+        assert.equal(theme.getResolvedTheme(), 'dark');
+
+        // Toggle cycle: dark -> system -> light keeps storage in sync.
+        theme.toggle();
+        assert.equal(theme.currentTheme, 'system');
+        assert.equal(window.localStorage.getItem('xynra_theme'), 'system');
+        theme.toggle();
+        assert.equal(theme.currentTheme, 'light');
+        assert.equal(window.localStorage.getItem('xynra_theme'), 'light');
+        assert.equal(document.documentElement.classList.contains('light'), true);
+
+        // Legacy JSON-quoted values from older builds are recovered and healed.
+        assert.equal(theme.constructor.normalizeTheme('"dark"'), 'dark');
+        assert.equal(theme.constructor.normalizeTheme('"light"'), 'light');
+        assert.equal(theme.constructor.normalizeTheme('system'), 'system');
+        assert.equal(theme.constructor.normalizeTheme('bogus'), 'system');
+
+        assert.deepEqual(unexpectedErrors(ctx), []);
+    } finally {
+        ctx.cleanup();
+    }
+});

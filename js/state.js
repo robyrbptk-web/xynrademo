@@ -119,12 +119,15 @@ export class StateManager {
         // NOTE: 'user' is intentionally NOT persisted here. Auth owns the
         // xynra_user session key; persisting state.user would overwrite the
         // session with "null" after logout (or race with session validation).
+        // NOTE: 'theme' is also NOT persisted here. Theme owns the raw
+        // xynra_theme key ('light' | 'dark' | 'system'); JSON-encoding it from
+        // this list previously overwrote the theme module's value and broke
+        // theme restoration after reload.
         this.persistenceKeys = [
             'business',
             'settings',
             'cart',
             'transactions',
-            'theme',
             'sidebarCollapsed',
             'lastVisitedPage'
         ];
