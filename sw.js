@@ -16,6 +16,7 @@ const BASE_PATH = new URL(self.registration.scope).pathname.replace(/\/$/, '') |
 const STATIC_ASSETS = [
     `${BASE_PATH}/`,
     `${BASE_PATH}/index.html`,
+    `${BASE_PATH}/offline.html`,
     `${BASE_PATH}/manifest.json`,
     `${BASE_PATH}/css/variables.css`,
     `${BASE_PATH}/css/reset.css`,
@@ -41,13 +42,27 @@ const STATIC_ASSETS = [
     `${BASE_PATH}/js/business-types.js`,
     `${BASE_PATH}/js/export.js`,
     `${BASE_PATH}/js/pos.js`,
+    `${BASE_PATH}/js/receipt.js`,
     `${BASE_PATH}/js/dashboard.js`,
     `${BASE_PATH}/js/inventory.js`,
     `${BASE_PATH}/js/reports.js`,
     `${BASE_PATH}/js/settings.js`,
     `${BASE_PATH}/js/stock-opname.js`,
+    `${BASE_PATH}/js/transactions.js`,
     `${BASE_PATH}/js/offline-db.js`,
-    `${BASE_PATH}/js/sync-manager.js`
+    `${BASE_PATH}/js/sync-manager.js`,
+    `${BASE_PATH}/js/connectivity.js`,
+    `${BASE_PATH}/assets/logo-xynra.png`,
+    `${BASE_PATH}/assets/logo.svg`,
+    `${BASE_PATH}/assets/icon-72.png`,
+    `${BASE_PATH}/assets/icon-96.png`,
+    `${BASE_PATH}/assets/icon-128.png`,
+    `${BASE_PATH}/assets/icon-144.png`,
+    `${BASE_PATH}/assets/icon-152.png`,
+    `${BASE_PATH}/assets/icon-192.png`,
+    `${BASE_PATH}/assets/icon-384.png`,
+    `${BASE_PATH}/assets/icon-512.png`,
+    `${BASE_PATH}/assets/icon-maskable-512.png`
 ];
 
 const STATIC_ASSET_PATHS = new Set(STATIC_ASSETS.filter(asset => !asset.endsWith('/')));
@@ -149,14 +164,26 @@ const CACHE_STRATEGIES = {
     }
 };
 
-// Install event - cache static assets
+// Install event - cache static assets (resilient: one missing asset must not
+// abort the whole install, otherwise the app loses offline support entirely).
 self.addEventListener('install', event => {
-    event.waitUntil(
-        caches.open(STATIC_CACHE).then(cache => {
-            console.log('[SW] Caching static assets');
-            return cache.addAll(STATIC_ASSETS);
-        }).then(() => self.skipWaiting())
-    );
+    event.waitUntil((async () => {
+        const cache = await caches.open(STATIC_CACHE);
+        console.log('[SW] Caching static assets');
+        await Promise.all(STATIC_ASSETS.map(async asset => {
+            try {
+                // Request with cache: 'reload' so we don't cache stale responses.
+                const request = new Request(asset, { cache: 'reload' });
+                const response = await fetch(request);
+                if (response && (response.ok || response.type === 'opaque')) {
+                    await cache.put(asset, response);
+                }
+            } catch (error) {
+                console.warn('[SW] Skipped asset during install:', asset, error?.message || error);
+            }
+        }));
+        await self.skipWaiting();
+    })());
 });
 
 // Activate event - clean up old caches and refresh stale clients after upgrades
@@ -273,21 +300,37 @@ self.addEventListener('notificationclick', event => {
     if (event.action) {
         // Handle action buttons
         console.log('[SW] Notification action:', event.action);
-    } else {
-        // Default click - open app
-        event.waitUntil(
-            clients.matchAll({ type: 'window' }).then(clientList => {
-                for (const client of clientList) {
-                    if (client.url.includes('/xynra/') && 'focus' in client) {
+    }
+
+    // Always focus an existing app window when possible, or open the app.
+    const targetUrl = (event.notification.data && event.notification.data.url)
+        ? new URL(event.notification.data.url, self.location.origin).href
+        : `${BASE_PATH}/`;
+    const appPathPrefix = `${BASE_PATH}/` || '/';
+
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+            for (const client of clientList) {
+                try {
+                    const clientUrl = new URL(client.url);
+                    if (clientUrl.href.startsWith(targetUrl) && 'focus' in client) {
                         return client.focus();
                     }
-                }
-                if (clients.openWindow) {
-                    return clients.openWindow('/xynra/');
-                }
-            })
-        );
-    }
+                } catch (_) { /* ignore invalid URLs */ }
+            }
+            for (const client of clientList) {
+                try {
+                    const clientUrl = new URL(client.url);
+                    if (clientUrl.pathname.startsWith(appPathPrefix) && 'focus' in client) {
+                        return client.focus();
+                    }
+                } catch (_) { /* ignore invalid URLs */ }
+            }
+            if (self.clients.openWindow) {
+                return self.clients.openWindow(targetUrl);
+            }
+        })
+    );
 });
 
 // Message from main thread

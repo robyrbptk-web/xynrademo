@@ -99,6 +99,57 @@ const MOCK_TRANSACTIONS = Array.from({ length: 28 }, (_, i) => {
   };
 });
 
+// In-memory idempotency store for /transactions (best-effort, per serverless
+// instance). Keyed by Idempotency-Key / clientTxId. Used to deduplicate replays
+// of the same offline sale so it is never processed twice.
+const IDEMPOTENCY_STORE = new Map();
+
+function getIdempotent(key) {
+  return key ? IDEMPOTENCY_STORE.get(key) : undefined;
+}
+
+function setIdempotent(key, result) {
+  if (key) IDEMPOTENCY_STORE.set(key, result);
+}
+
+/**
+ * Validate a transaction payload. Returns { ok: true } or { ok: false, status, error }.
+ * Stock is deducted here (server is source of truth); local stock is never blindly
+ * trusted. Returns the deducted product map for the caller to persist if needed.
+ */
+function validateAndDeductStock(payload) {
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  const errors = [];
+  const deducted = []; // { id, name, qty }
+
+  for (const item of items) {
+    const productId = String(item.id || item.productId || '');
+    const qty = Math.max(1, Number(item.qty || item.quantity || 1));
+    const product = MOCK_PRODUCTS.find(p => String(p.id) === productId);
+    if (!product) {
+      errors.push(`Produk tidak ditemukan: ${productId || item.name}`);
+      continue;
+    }
+    if (product.stock < qty) {
+      errors.push(`Stok tidak cukup untuk ${product.name} (tersedia ${product.stock}, diminta ${qty})`);
+      continue;
+    }
+    product.stock -= qty;
+    deducted.push({ id: product.id, name: product.name, qty, remaining: product.stock });
+  }
+
+  if (errors.length) {
+    // Roll back any partial deduction so we never half-deduct stock.
+    for (const d of deducted) {
+      const product = MOCK_PRODUCTS.find(p => String(p.id) === d.id);
+      if (product) product.stock += d.qty;
+    }
+    return { ok: false, status: 400, error: errors.join('; ') };
+  }
+
+  return { ok: true, deducted };
+}
+
 const MOCK_BUSINESS = {
   id: '1',
   name: 'XYNRA Demo',
@@ -414,7 +465,7 @@ function handleSearch(path, req) {
 export default function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   // Vercel passes the full URL path. Strip /api prefix if present.
@@ -506,14 +557,35 @@ export default function handler(req, res) {
   if (path === '/transactions' && method === 'GET') return send(200, MOCK_TRANSACTIONS);
   if (path === '/transactions' && method === 'POST') {
     const payload = getBody(req);
-    return send(201, {
-      id: payload.id || String(9000 + Math.floor(Math.random() * 1000)),
+
+    // Idempotency: replay of the same offline sale returns the previously
+    // recorded result instead of creating a duplicate / double-deducting stock.
+    const idempotencyKey = req.headers['idempotency-key'] || payload.idempotencyKey || payload.clientTxId;
+    const existing = getIdempotent(idempotencyKey);
+    if (existing) {
+      return send(200, { ...existing, idempotentReplay: true });
+    }
+
+    // Server-side validation: stock is the source of truth. Never blindly trust
+    // local stock; deduct here and reject insufficient stock.
+    const validation = validateAndDeductStock(payload);
+    if (!validation.ok) {
+      return send(validation.status, { error: validation.error });
+    }
+
+    const txId = payload.id || String(9000 + Math.floor(Math.random() * 1000));
+    const result = {
+      id: txId,
       created_at: new Date().toISOString(),
       payment_method: payload.paymentMethod || payload.payment_method || 'cash',
       total: payload.total ?? 0,
       status: 'completed',
+      items: payload.items || [],
+      deducted: validation.deducted,
       ...payload
-    });
+    };
+    setIdempotent(idempotencyKey, result);
+    return send(201, result);
   }
   if (path === '/transactions/stats' && method === 'GET') {
     return send(200, {
@@ -624,6 +696,16 @@ export default function handler(req, res) {
   }
   if (/^\/stock-opname\/[^/]+\/complete$/.test(path) && method === 'POST') {
     const payload = getBody(req);
+    // Server is the source of truth for stock: completing a stock opname
+    // applies the physical counted quantities to the authoritative product
+    // stock so subsequent product syncs never revert to stale numbers.
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    for (const item of items) {
+      const counted = Number(item.countedStock);
+      if (!item || item.countedStock === null || item.countedStock === undefined || !Number.isFinite(counted)) continue;
+      const product = MOCK_PRODUCTS.find(p => String(p.id) === String(item.productId));
+      if (product) product.stock = Math.max(0, Math.trunc(counted));
+    }
     return send(200, { ...payload, id: path.split('/')[2], status: 'completed', completedAt: new Date().toISOString() });
   }
   if (/^\/stock-opname\/[^/]+$/.test(path) && method === 'GET') {
@@ -646,7 +728,20 @@ export default function handler(req, res) {
   }
   if (path === '/inventory/adjust' && method === 'POST') {
     const payload = getBody(req);
-    return send(200, { ok: true, productId: payload.productId || null, adjustment: Number(payload.adjustment) || 0, reason: payload.reason || null });
+    const adjustment = Number(payload.adjustment) || 0;
+    // Apply the adjustment to the server-side product record so /products,
+    // /inventory/stock and dashboard low-stock counts stay authoritative.
+    const product = MOCK_PRODUCTS.find(p => String(p.id) === String(payload.productId));
+    if (product && Number.isFinite(adjustment)) {
+      product.stock = Math.max(0, Number(product.stock || 0) + Math.trunc(adjustment));
+    }
+    return send(200, {
+      ok: true,
+      productId: payload.productId || null,
+      adjustment,
+      reason: payload.reason || null,
+      stock: product ? product.stock : null
+    });
   }
   if (path === '/inventory/low-stock' && method === 'GET') {
     return send(200, MOCK_PRODUCTS.filter(p => p.stock <= p.minStock).map(p => ({

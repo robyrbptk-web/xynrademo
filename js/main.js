@@ -25,7 +25,7 @@ import { ReceiptService } from './receipt.js';
 import { Transactions } from './transactions.js';
 import * as OfflineDB from './offline-db.js';
 import { SyncManager } from './sync-manager.js';
-
+import { ConnectivityIndicator } from './connectivity.js';
 // Initialize the application
 document.addEventListener('DOMContentLoaded', async () => {
     try {
@@ -173,18 +173,39 @@ document.addEventListener('DOMContentLoaded', async () => {
         // unavailable IndexedDB must never block the UI or the loading screen.
         (async () => {
             try {
-                await OfflineDB.initOfflineData();
+                // Restore any limited offline session (non-secret only) so an
+                // authenticated user can keep working after a restart while
+                // offline. Never used as an authority for RBAC or to log in new users.
+                await OfflineDB.openDB();
 
                 const syncManager = new SyncManager(api, state, notification);
                 await syncManager.init();
 
                 // Expose for debugging
                 window.SyncManager = syncManager;
+                window.OfflineDB = OfflineDB;
 
-                // Show sync status indicator
+                // Header connectivity indicator (ONLINE/OFFLINE/SYNCING/SYNC
+                // ERROR/PENDING SYNC + pending count, last sync, manual sync).
+                try {
+                    const connectivity = new ConnectivityIndicator(syncManager);
+                    await connectivity.init();
+                    window.ConnectivityIndicator = connectivity;
+                    if (window.XYNRA) window.XYNRA.connectivity = connectivity;
+                } catch (indicatorError) {
+                    console.warn('[Connectivity] Indicator init failed:', indicatorError);
+                }
+
+                // Wire sync events to the connectivity indicator + toast status.
                 syncManager.subscribe((event) => {
-                    if (event.type === 'sync-complete' && event.synced > 0) {
-                        console.log(`[Sync] Synced ${event.synced} items`);
+                    if (event.type === 'sync-complete') {
+                        console.log(`[Sync] Synced ${event.synced} items, ${event.failed} failed`);
+                        if (event.synced > 0 && window.XYNRA?.notification) {
+                            window.XYNRA.notification.success(`${event.synced} item disinkronkan`, undefined, { category: 'data_sync' });
+                        }
+                    }
+                    if (event.type === 'sync-error') {
+                        console.error('[Sync] Sync error:', event.error);
                     }
                 });
 

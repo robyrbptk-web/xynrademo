@@ -254,8 +254,10 @@ test('API outage: app still boots, dashboard renders fallback content, login pag
         assert.ok(main.textContent.trim().length > 0);
         assert.doesNotMatch(main.textContent, /Gagal Memuat Halaman/);
         assert.ok(document.getElementById('today-sales').textContent.trim().length > 0);
-        assert.ok(document.querySelectorAll('#top-products tr').length >= 3);
-        assert.ok(document.querySelectorAll('#recent-transactions tr').length >= 3);
+        // API outage: dashboard must NOT fabricate mock data. Empty states
+        // (no rows) are expected; the page still renders its structure.
+        assert.ok(document.querySelectorAll('#top-products tr').length < 3, 'must not fabricate top products on API outage');
+        assert.ok(document.querySelectorAll('#recent-transactions tr').length < 3, 'must not fabricate transactions on API outage');
         await waitFor(() => document.getElementById('loading-screen').classList.contains('hidden'), 3000);
         assert.equal(document.getElementById('main-content').textContent.trim().length > 0, true);
 

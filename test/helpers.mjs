@@ -108,7 +108,8 @@ export async function bootApp(options = {}) {
         hash = '',
         localStorage: seedStorage = {},
         failApi = false,
-        stubChart = true
+        stubChart = true,
+        online = true
     } = options;
 
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -119,6 +120,10 @@ export async function bootApp(options = {}) {
         pretendToBeVisual: true
     });
     const { window } = dom;
+
+    if (!online) {
+        Object.defineProperty(window.navigator, 'onLine', { value: false, configurable: true });
+    }
 
     // Seed storage before app boot
     window.localStorage.clear();
@@ -168,7 +173,8 @@ export async function bootApp(options = {}) {
         const rawUrl = typeof input === 'string' ? input : input?.url || String(input);
         const parsed = new URL(rawUrl, 'https://xynra.test');
         if (parsed.pathname.startsWith('/api/')) {
-            if (failApi) {
+            const apiDown = typeof failApi === 'function' ? !!failApi() : !!failApi;
+            if (apiDown) {
                 return new Response(JSON.stringify({ error: 'Simulated API outage' }), {
                     status: 503,
                     headers: { 'content-type': 'application/json' }
@@ -191,7 +197,134 @@ export async function bootApp(options = {}) {
     window.Audio = FakeAudio;
 
     if (!window.indexedDB) {
-        // Leave undefined on purpose: offline-db init fails safely in main.js.
+        // Provide a minimal in-memory IndexedDB implementation so offline-db.js
+        // can open, create stores, and run transactions in jsdom tests. This is
+        // a test-only fake, not part of the shipped application.
+        const stores = new Map(); // storeName -> Map<key, record>
+
+        class FakeIDBRequest {
+            constructor() {
+                this.onsuccess = null;
+                this.onerror = null;
+                this.result = undefined;
+                this.error = null;
+                this._settled = false;
+            }
+            _resolve(value) {
+                this.result = value;
+                this._settled = true;
+                if (this.onsuccess) this.onsuccess({ target: { result: value }, type: 'success' });
+            }
+            _reject(err) {
+                this.error = err;
+                this._settled = true;
+                if (this.onerror) this.onerror({ target: { error: err }, type: 'error' });
+            }
+        }
+
+        /** Create a request that resolves asynchronously on the next microtask. */
+        function requestWith(value) {
+            const req = new FakeIDBRequest();
+            queueMicrotask(() => req._resolve(value));
+            return req;
+        }
+
+        class FakeIDBTransaction {
+            constructor(storeNames, mode) {
+                this.storeNames = storeNames;
+                this.mode = mode;
+                this.oncomplete = null;
+                this.onerror = null;
+                this.onabort = null;
+                this._completed = false;
+                this._stores = {};
+                for (const name of storeNames) {
+                    if (!stores.has(name)) stores.set(name, new Map());
+                    const store = stores.get(name);
+                    this._stores[name] = {
+                        put: (record) => {
+                            const key = record && record.id !== undefined ? record.id : record && record.key;
+                            stores.get(name).set(key, record);
+                            return requestWith(record);
+                        },
+                        get: (key) => requestWith(stores.get(name).get(key)),
+                        getAll: () => requestWith(Array.from(stores.get(name).values())),
+                        delete: (key) => requestWith(stores.get(name).delete(key)),
+                        clear: () => { stores.get(name).clear(); return requestWith(undefined); },
+                        index: (indexName) => ({
+                            get: (key) => {
+                                const values = Array.from(stores.get(name).values());
+                                const found = values.find(v => v && v[indexName] === key);
+                                return requestWith(found);
+                            },
+                            getAll: (key) => {
+                                const values = Array.from(stores.get(name).values());
+                                let filtered = values;
+                                if (key !== undefined) filtered = values.filter(v => v && v[indexName] === key);
+                                return requestWith(filtered);
+                            },
+                            count: (key) => {
+                                const values = Array.from(stores.get(name).values());
+                                let filtered = values;
+                                if (key !== undefined) filtered = values.filter(v => v && v[indexName] === key);
+                                return requestWith(filtered.length);
+                            }
+                        })
+                    };
+                }
+                // Fire oncomplete asynchronously so awaiting callers proceed.
+                setTimeout(() => { this._completed = true; if (this.oncomplete) this.oncomplete(); }, 0);
+            }
+            objectStore(name) { return this._stores[name]; }
+        }
+
+        class FakeIDBDatabase {
+            constructor() {
+                this.objectStoreNames = new Set();
+                this.onversionchange = null;
+            }
+            createObjectStore(name, opts = {}) {
+                this.objectStoreNames.add(name);
+                if (!stores.has(name)) stores.set(name, new Map());
+            }
+            transaction(names, mode) {
+                const list = Array.isArray(names) ? names : [names];
+                return new FakeIDBTransaction(list, mode);
+            }
+            close() {}
+        }
+
+        const fakeDB = new FakeIDBDatabase();
+        const openRequest = new FakeIDBRequest();
+        openRequest.result = fakeDB;
+
+        const indexedDB = {
+            open: (name, version) => {
+                // If a higher version is requested, simulate upgrade by creating missing stores.
+                if (version > 1) {
+                    for (const s of ['products','categories','units','suppliers','customers','settings','paymentMethods','taxRates','printers','transactions','syncQueue','stockMovements','stockOpname','meta','offlineSession']) {
+                        if (!fakeDB.objectStoreNames.has(s)) {
+                            fakeDB.createObjectStore(s, { keyPath: 'id' });
+                        }
+                    }
+                }
+                // Resolve asynchronously to mimic real IndexedDB.
+                setTimeout(() => openRequest._resolve(fakeDB), 0);
+                return openRequest;
+            },
+            // Minimal IDBKeyRange shim used by offline-db.js getDueSyncItems().
+            IDBKeyRange: {
+                upperBound: (bound) => ({ __upperBound: bound })
+            }
+        };
+        define('indexedDB', indexedDB);
+        window.indexedDB = indexedDB;
+
+        // Global IDBKeyRange shim used by offline-db.js getDueSyncItems().
+        define('IDBKeyRange', {
+            upperBound: (bound) => ({ __upperBound: bound })
+        });
+        window.IDBKeyRange = { upperBound: (bound) => ({ __upperBound: bound }) };
     }
 
     // Boot real main.js (fresh module instance per boot via query string).
@@ -238,13 +371,27 @@ export async function bootApp(options = {}) {
             } catch (_) { /* ignore */ }
             try { app?.modules?.dashboard?.destroy?.(); } catch (_) { /* ignore */ }
             try { app?.modules?.reports?.destroy?.(); } catch (_) { /* ignore */ }
+            try { app?.modules?.syncManager?.destroy?.(); } catch (_) { /* ignore */ }
+            // Also destroy the window-level SyncManager created by main.js boot.
+            try { window.SyncManager?.destroy?.(); } catch (_) { /* ignore */ }
+            try { window.ConnectivityIndicator?.destroy?.(); } catch (_) { /* ignore */ }
+            try { closeOfflineDB(); } catch (_) { /* ignore */ }
             if (app?.modules?.router) app.modules.router._redirectDepth = 0;
+            // Clear any lingering timers/intervals so the test process exits cleanly.
+            try {
+                const maxId = setTimeout(() => {}, 0);
+                for (let id = 1; id < maxId; id++) clearTimeout(id);
+                for (let id = 1; id < maxId; id++) clearInterval(id);
+            } catch (_) { /* ignore */ }
             try { window.close(); } catch (_) { /* ignore */ }
             console.error = originalConsoleError;
             window.XYNRA = null;
         }
     };
 }
+
+// Close any open IndexedDB handle so test boots don't share cache state.
+import { closeDB as closeOfflineDB } from '../js/offline-db.js';
 
 export function sleep(ms = 0) {
     return new Promise(resolve => setTimeout(resolve, ms));

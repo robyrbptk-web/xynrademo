@@ -480,11 +480,20 @@ test('stock opname: empty state, new session, count variance, save draft, comple
         assert.equal(document.getElementById('export-variance-btn').style.display, '');
         assert.equal(document.querySelectorAll('#opname-items-body .counted-input').length, 10);
 
-        // Counted stock 48 vs system 50 => variance -2.
+        // Counted stock vs system stock => variance is counted - system.
+        // Read the actual system stock from the DOM (it may differ from 50 if
+        // prior tests in the same process deducted stock through the API).
+        const systemStockCell = document.querySelector('#opname-items-body tr[data-id="1"] td:nth-child(4)');
+        const systemStock = parseInt(String(systemStockCell?.textContent || '0').replace(/[^\d]/g, ''), 10) || 0;
+        const countedVal = Math.max(0, systemStock - 2);
         const counted = document.querySelector('.counted-input[data-id="1"]');
-        counted.value = '48';
+        counted.value = String(countedVal);
         counted.dispatchEvent(new window.Event('change', { bubbles: true }));
-        await waitFor(() => /-2/.test(document.querySelector('#opname-items-body tr[data-id="1"]').textContent));
+        await waitFor(() => {
+            const varianceText = document.querySelector('#opname-items-body tr[data-id="1"] .opname-variance-cell')?.textContent || '';
+            const inputValue = document.querySelector('.counted-input[data-id="1"]')?.value;
+            return varianceText.includes(String(countedVal - systemStock)) && inputValue === String(countedVal);
+        }, 3000);
         assert.match(normalize(document.getElementById('opname-summary').textContent), /Sudah Dihitung 1/);
 
         // Save draft.
@@ -512,7 +521,10 @@ test('stock opname: empty state, new session, count variance, save draft, comple
         const csv = await download.blobs[0].text();
         assert.match(csv, /Produk,Barcode,Kategori,Stok Sistem,Stok Fisik,Variansi,Satuan,Dicatat/);
         assert.match(csv, /Nasi Goreng/);
-        assert.match(csv, /,48,-2,/);
+        // Verify the variance is counted - system (dynamic, since API state
+        // may differ between test runs in the same process).
+        const expectedVariance = countedVal - systemStock;
+        assert.match(csv, new RegExp(`,${countedVal},${expectedVariance},`));
         await waitForToast(document, /Laporan variansi diekspor/);
 
         assert.deepEqual(unexpectedErrors(ctx), []);
@@ -866,6 +878,10 @@ test('POS offline-first: queued transaction is stored locally, clears cart and c
 
         assert.equal(payBtn.disabled, true);
         assert.equal(payBtn.querySelector('.pay-label').textContent, 'Bayar Sekarang');
+        // Offline sales must also auto-print the receipt (auto print mode).
+        assert.ok(popup.writes.length >= 1, 'offline sale auto-prints receipt');
+        assert.match(popup.writes[0], /TOTAL/);
+        assert.match(popup.writes[0], /Nasi Goreng/);
         const history = app.modules.state.get('transactions') || [];
         const saved = history[history.length - 1];
         assert.ok(saved && saved.status === 'completed' && saved.total > 0, 'offline sale saved locally');

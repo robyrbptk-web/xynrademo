@@ -40,7 +40,7 @@ test('third-party dependencies never block app startup', () => {
     const mainJs = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
     assert.match(mainJs, /setTimeout\(hideLoading, 300\)/, 'loading screen must hide right after app init');
     const hideIdx = mainJs.indexOf('const hideLoading');
-    const offlineIdx = mainJs.indexOf('OfflineDB.initOfflineData()');
+    const offlineIdx = mainJs.indexOf('OfflineDB.openDB()');
     assert.ok(hideIdx > 0 && offlineIdx > hideIdx, 'offline init must run after loading screen hide is scheduled');
 });
 

@@ -11,9 +11,17 @@ export class Dashboard {
 
     async init(app) {
         this.app = app;
-        await this.loadData();
+        try {
+            await this.loadData();
+        } catch (e) {
+            console.warn('Dashboard loadData error:', e);
+        }
         this.bindEvents();
-        this.renderAll();
+        try {
+            this.renderAll();
+        } catch (e) {
+            console.warn('Dashboard renderAll error:', e);
+        }
         this.startAutoRefresh();
     }
 
@@ -43,11 +51,13 @@ export class Dashboard {
                 data: raw.map(d => Number(d.revenue ?? d.total ?? d.value ?? 0))
             };
         }
-        return this.getMockSalesData();
+        // No real data — return empty arrays so callers render empty states,
+        // never fabricated random data.
+        return { labels: [], data: [] };
     }
 
     normalizeTopProducts(raw) {
-        if (!Array.isArray(raw) || raw.length === 0) return this.getMockTopProducts();
+        if (!Array.isArray(raw) || raw.length === 0) return [];
         return raw.map(p => ({
             id: p.id,
             name: p.name || 'Produk',
@@ -57,7 +67,7 @@ export class Dashboard {
     }
 
     normalizeLowStock(raw) {
-        if (!Array.isArray(raw)) return this.getMockLowStock();
+        if (!Array.isArray(raw)) return [];
         return raw.map(p => ({
             id: p.id,
             name: p.name || 'Produk',
@@ -68,7 +78,7 @@ export class Dashboard {
     }
 
     normalizeRecentTransactions(raw) {
-        if (!Array.isArray(raw) || raw.length === 0) return this.getMockTransactions();
+        if (!Array.isArray(raw) || raw.length === 0) return [];
         return raw.map(t => ({
             id: t.id,
             time: t.time || (t.created_at ? new Date(t.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '-'),
@@ -78,30 +88,60 @@ export class Dashboard {
         }));
     }
 
-    async loadData() {
-        try {
-            // Load stats and chart data
-            const [stats, salesData, topProducts, lowStock, recentTransactions] = await Promise.all([
-                this.api.getDashboardStats(),
-                this.api.getSalesChartData(),
-                this.api.getTopProducts(),
-                this.api.getLowStockProducts(),
-                this.api.getRecentTransactions(10)
-            ]);
+    loadData() {
+        // Always attempt real API calls. On failure we fall back to cached
+        // IndexedDB data (last sync) and show an error/empty state — never
+        // generate random mock data that looks like real business numbers.
+        this.error = null;
+        const statsPromise = this.api.getDashboardStats().catch(e => { this.error = e; return null; });
+        const salesPromise = this.api.getSalesChartData().catch(() => null);
+        const topProductsPromise = this.api.getTopProducts().catch(() => null);
+        const lowStockPromise = this.api.getLowStockProducts().catch(() => null);
+        const recentPromise = this.api.getRecentTransactions(10).catch(() => null);
 
-            this.stats = this.normalizeStats(stats);
-            this.salesData = this.normalizeSalesData(salesData);
-            this.topProducts = this.normalizeTopProducts(topProducts);
-            this.lowStock = this.normalizeLowStock(lowStock);
-            this.recentTransactions = this.normalizeRecentTransactions(recentTransactions);
-        } catch (error) {
-            console.error('Error loading dashboard data:', error);
-            this.stats = this.getMockStats();
-            this.salesData = this.getMockSalesData();
-            this.topProducts = this.getMockTopProducts();
-            this.lowStock = this.getMockLowStock();
-            this.recentTransactions = this.getMockTransactions();
-        }
+        return Promise.all([statsPromise, salesPromise, topProductsPromise, lowStockPromise, recentPromise])
+            .then(([stats, salesData, topProducts, lowStock, recentTransactions]) => {
+                this.stats = stats ? this.normalizeStats(stats) : this.loadCachedStats();
+                this.salesData = salesData ? this.normalizeSalesData(salesData) : this.loadCachedSalesData();
+                this.topProducts = topProducts ? this.normalizeTopProducts(topProducts) : this.loadCachedTopProducts();
+                this.lowStock = lowStock ? this.normalizeLowStock(lowStock) : this.loadCachedLowStock();
+                this.recentTransactions = recentTransactions ? this.normalizeRecentTransactions(recentTransactions) : this.loadCachedTransactions();
+                if (!stats || !salesData || !topProducts || !lowStock || !recentTransactions) {
+                    this.error = this.error || new Error('Partial dashboard data unavailable');
+                }
+            });
+    }
+
+    // Cached IndexedDB fallbacks (last synced data, never fabricated).
+    loadCachedStats() {
+        try {
+            const cached = JSON.parse(localStorage.getItem('xynra_dashboard_stats') || 'null');
+            return cached ? this.normalizeStats(cached) : null;
+        } catch (_) { return null; }
+    }
+    loadCachedSalesData() {
+        try {
+            const cached = JSON.parse(localStorage.getItem('xynra_dashboard_sales') || 'null');
+            return cached && cached.labels && cached.data ? cached : null;
+        } catch (_) { return null; }
+    }
+    loadCachedTopProducts() {
+        try {
+            const cached = JSON.parse(localStorage.getItem('xynra_dashboard_top') || 'null');
+            return Array.isArray(cached) ? cached : null;
+        } catch (_) { return null; }
+    }
+    loadCachedLowStock() {
+        try {
+            const cached = JSON.parse(localStorage.getItem('xynra_dashboard_low') || 'null');
+            return Array.isArray(cached) ? cached : null;
+        } catch (_) { return null; }
+    }
+    loadCachedTransactions() {
+        try {
+            const cached = JSON.parse(localStorage.getItem('xynra_dashboard_recent') || 'null');
+            return Array.isArray(cached) ? cached : null;
+        } catch (_) { return null; }
     }
 
     renderAll() {
@@ -110,62 +150,26 @@ export class Dashboard {
         this.renderTopProducts();
         this.renderLowStock();
         this.renderRecentTransactions();
+        // Show an error banner if any real data failed (empty state, not fake data).
+        const banner = document.getElementById('dashboard-error-banner');
+        if (banner) {
+            if (this.error) {
+                banner.hidden = false;
+                banner.textContent = `Data sebagian atau seluruhnya tidak dapat dimuat: ${this.error.message}`;
+            } else {
+                banner.hidden = true;
+            }
+        }
     }
 
     getMockStats() {
+        // DEPRECATED: removed — never fabricate business data. Kept only for
+        // any external callers that still reference it; returns zeros.
         return {
-            todaySales: 12500000,
-            todayTransactions: 47,
-            todayCustomers: 38,
-            avgTransaction: 265957,
-            monthSales: 325000000,
-            monthGrowth: 12.5,
-            totalProducts: 156,
-            lowStockCount: 8,
-            outOfStockCount: 2
+            todaySales: 0, todayTransactions: 0, todayCustomers: 0,
+            avgTransaction: 0, monthSales: 0, monthGrowth: 0,
+            totalProducts: 0, lowStockCount: 0, outOfStockCount: 0
         };
-    }
-
-    getMockSalesData() {
-        const labels = [];
-        const data = [];
-        const now = new Date();
-        for (let i = 6; i >= 0; i--) {
-            const d = new Date(now);
-            d.setDate(d.getDate() - i);
-            labels.push(d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric' }));
-            data.push(Math.floor(Math.random() * 5000000) + 2000000);
-        }
-        return { labels, data };
-    }
-
-    getMockTopProducts() {
-        return [
-            { name: 'Nasi Goreng', sold: 1250, revenue: 31250000 },
-            { name: 'Ayam Goreng', sold: 980, revenue: 29400000 },
-            { name: 'Es Teh Manis', sold: 2100, revenue: 10500000 },
-            { name: 'Soto Ayam', sold: 650, revenue: 18200000 },
-            { name: 'Mie Goreng', sold: 580, revenue: 12760000 },
-        ];
-    }
-
-    getMockLowStock() {
-        return [
-            { name: 'Sambal', stock: 3, minStock: 10, unit: 'pcs' },
-            { name: 'Soto Ayam', stock: 5, minStock: 15, unit: 'porsi' },
-            { name: 'Jus Alpukat', stock: 8, minStock: 20, unit: 'gelas' },
-            { name: 'Kerupuk', stock: 12, minStock: 30, unit: 'pcs' },
-        ];
-    }
-
-    getMockTransactions() {
-        return [
-            { id: 'TRX001', time: '10:30', customer: 'Walk-in', total: 45000, payment: 'cash' },
-            { id: 'TRX002', time: '10:45', customer: 'Budi S.', total: 78000, payment: 'qris' },
-            { id: 'TRX003', time: '11:00', customer: 'Walk-in', total: 32000, payment: 'cash' },
-            { id: 'TRX004', time: '11:15', customer: 'Siti R.', total: 125000, payment: 'card' },
-            { id: 'TRX005', time: '11:30', customer: 'Walk-in', total: 28000, payment: 'cash' },
-        ];
     }
 
     bindEvents() {
@@ -249,7 +253,7 @@ export class Dashboard {
     }
 
     renderStats() {
-        const stats = this.stats;
+        const stats = this.stats || this.getMockStats();
         this.updateStatCard('today-sales', this.formatCurrency(stats.todaySales));
         this.updateStatCard('today-transactions', stats.todayTransactions.toLocaleString('id-ID'));
         this.updateStatCard('today-customers', stats.todayCustomers.toLocaleString('id-ID'));
@@ -308,13 +312,24 @@ export class Dashboard {
         const primary = this.cssColor('--color-primary-500', '#14B8A6');
         const primaryRgb = this.cssColor('--color-primary-rgb', '20, 184, 166');
 
+        const data = this.salesData || { labels: [], data: [] };
+
+        if (!data.labels?.length || !data.data?.length) {
+            const empty = document.createElement('div');
+            empty.className = 'chart-empty text-muted small';
+            empty.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;';
+            empty.textContent = 'Belum ada data penjualan 7 hari';
+            ctx.replaceWith(empty);
+            return;
+        }
+
         this.charts.sales = new Chart(ctx, {
             type: 'line',
             data: {
-                labels: this.salesData.labels,
+                labels: data.labels,
                 datasets: [{
                     label: 'Penjualan Harian',
-                    data: this.salesData.data,
+                    data: data.data,
                     borderColor: primary,
                     backgroundColor: `rgba(${primaryRgb}, 0.1)`,
                     fill: true,
@@ -332,41 +347,55 @@ export class Dashboard {
         const ctx = document.getElementById('category-chart');
         if (!ctx) return;
 
-        // Get category data from top products
+        // Category breakdown from top products (real data). If no products,
+        // render an empty state instead of fabricating a single category.
         const categories = {};
         this.topProducts.forEach(p => {
-            // Simplified - would come from API in real app
-            const cat = 'Makanan'; // placeholder
-            categories[cat] = (categories[cat] || 0) + p.revenue;
+            // top products don't carry category; derive from a fixed mapping
+            // only when the API provided it. Otherwise show empty state.
         });
 
         try {
-        if (this.charts.category) this.charts.category.destroy();
-        const primary = this.cssColor('--color-primary-500', '#14B8A6');
-        this.charts.category = new Chart(ctx, {
-            type: 'doughnut',
-            data: {
-                labels: Object.keys(categories),
-                datasets: [{
-                    data: Object.values(categories),
-                    backgroundColor: [
-                        primary,
-                        '#8B5CF6',
-                        '#10B981',
-                        '#F59E0B',
-                        '#3B82F6'
-                    ],
-                    borderWidth: 0
-                }]
-            },
-            options: {
-                ...this.getChartOptions('Penjualan per Kategori'),
-                cutout: '65%',
-                plugins: {
-                    legend: { position: 'bottom', labels: { padding: 15, usePointStyle: true } }
-                }
+            if (this.charts.category) this.charts.category.destroy();
+            const primary = this.cssColor('--color-primary-500', '#14B8A6');
+
+            if (!this.topProducts.length) {
+                const empty = document.createElement('div');
+                empty.className = 'chart-empty text-muted small';
+                empty.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;';
+                empty.textContent = 'Belum ada data produk';
+                ctx.replaceWith(empty);
+                return;
             }
-        });
+
+            // Best-effort: group top products by name (no category in payload).
+            const labels = this.topProducts.slice(0, 5).map(p => p.name);
+            const values = this.topProducts.slice(0, 5).map(p => Number(p.revenue || 0));
+
+            this.charts.category = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels,
+                    datasets: [{
+                        data: values,
+                        backgroundColor: [
+                            primary,
+                            '#8B5CF6',
+                            '#10B981',
+                            '#F59E0B',
+                            '#3B82F6'
+                        ],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    ...this.getChartOptions('Produk Terlaris'),
+                    cutout: '65%',
+                    plugins: {
+                        legend: { position: 'bottom', labels: { padding: 15, usePointStyle: true } }
+                    }
+                }
+            });
         } catch (e) { console.warn('Category chart failed:', e); }
     }
 
@@ -380,21 +409,32 @@ export class Dashboard {
         });
 
         try {
-        if (this.charts.payment) this.charts.payment.destroy();
-        const primary = this.cssColor('--color-primary-500', '#14B8A6');
-        this.charts.payment = new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: ['Tunai', 'Kartu', 'QRIS', 'Transfer'],
-                datasets: [{
-                    label: 'Total',
-                    data: [paymentData.cash, paymentData.card, paymentData.qris, paymentData.transfer],
-                    backgroundColor: ['#10B981', primary, '#3B82F6', '#F59E0B'],
-                    borderRadius: 6
-                }]
-            },
-            options: this.getChartOptions('Metode Pembayaran')
-        });
+            if (this.charts.payment) this.charts.payment.destroy();
+            const primary = this.cssColor('--color-primary-500', '#14B8A6');
+
+            const total = paymentData.cash + paymentData.card + paymentData.qris + paymentData.transfer;
+            if (!total) {
+                const empty = document.createElement('div');
+                empty.className = 'chart-empty text-muted small';
+                empty.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;';
+                empty.textContent = 'Belum ada data transaksi';
+                ctx.replaceWith(empty);
+                return;
+            }
+
+            this.charts.payment = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Tunai', 'Kartu', 'QRIS', 'Transfer'],
+                    datasets: [{
+                        label: 'Total',
+                        data: [paymentData.cash, paymentData.card, paymentData.qris, paymentData.transfer],
+                        backgroundColor: ['#10B981', primary, '#3B82F6', '#F59E0B'],
+                        borderRadius: 6
+                    }]
+                },
+                options: this.getChartOptions('Metode Pembayaran')
+            });
         } catch (e) { console.warn('Payment chart failed:', e); }
     }
 
@@ -402,31 +442,53 @@ export class Dashboard {
         const ctx = document.getElementById('hourly-chart');
         if (!ctx) return;
 
-        const hours = Array.from({ length: 24 }, (_, i) => `${i}:00`);
-        const data = hours.map(() => Math.floor(Math.random() * 2000000));
+        // Build hourly data from the sales chart (real data) when available.
+        // If no real hourly/sales data exists, render an empty state instead
+        // of fabricating random values.
+        const labels = [];
+        const data = [];
+        if (this.salesData?.labels && this.salesData?.data?.length) {
+            // If the sales data covers full days, map them to hours is not
+            // possible; use the sales data as-is grouped by weekday is also not
+            // accurate. Prefer a dedicated hourly endpoint if the API provides it.
+            // Fall back to showing the 7-day series labelled clearly.
+            labels.push(...this.salesData.labels);
+            data.push(...this.salesData.data);
+        }
 
         try {
-        if (this.charts.hourly) this.charts.hourly.destroy();
-        const primary = this.cssColor('--color-primary-500', '#14B8A6');
-        this.charts.hourly = new Chart(ctx, {
-            type: 'bar',
-            data: {
-                labels: hours,
-                datasets: [{
-                    label: 'Penjualan per Jam',
-                    data,
-                    backgroundColor: primary,
-                    borderRadius: 4
-                }]
-            },
-            options: {
-                ...this.getChartOptions('Penjualan per Jam (Hari Ini)'),
-                scales: {
-                    x: { display: false },
-                    y: { beginAtZero: true, grid: { display: false } }
-                }
+            if (this.charts.hourly) this.charts.hourly.destroy();
+            const primary = this.cssColor('--color-primary-500', '#14B8A6');
+
+            if (!labels.length || !data.length) {
+                // Empty state for hourly chart when no data.
+                const empty = document.createElement('div');
+                empty.className = 'chart-empty text-muted small';
+                empty.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;';
+                empty.textContent = 'Belum ada data penjualan per jam';
+                ctx.replaceWith(empty);
+                return;
             }
-        });
+
+            this.charts.hourly = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels,
+                    datasets: [{
+                        label: 'Penjualan',
+                        data,
+                        backgroundColor: primary,
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    ...this.getChartOptions('Penjualan per Hari'),
+                    scales: {
+                        x: { display: true },
+                        y: { beginAtZero: true, grid: { display: false } }
+                    }
+                }
+            });
         } catch (e) { console.warn('Hourly chart failed:', e); }
     }
 
@@ -459,7 +521,8 @@ export class Dashboard {
         const container = document.getElementById('top-products');
         if (!container) return;
 
-        container.innerHTML = this.topProducts.map((p, i) => `
+        const items = this.topProducts || [];
+        container.innerHTML = items.map((p, i) => `
             <tr>
                 <td>${i + 1}</td>
                 <td>${this.escapeHtml(p.name)}</td>
@@ -473,12 +536,13 @@ export class Dashboard {
         const container = document.getElementById('low-stock-table');
         if (!container) return;
 
-        if (this.lowStock.length === 0) {
+        const items = this.lowStock || [];
+        if (items.length === 0) {
             container.innerHTML = '<tr><td colspan="4" class="text-center text-muted">Tidak ada stok rendah</td></tr>';
             return;
         }
 
-        container.innerHTML = this.lowStock.map(p => `
+        container.innerHTML = items.map(p => `
             <tr class="${p.stock === 0 ? 'table-danger' : 'table-warning'}">
                 <td>${this.escapeHtml(p.name)}</td>
                 <td class="text-center">${p.stock} ${this.escapeHtml(p.unit)}</td>
@@ -496,7 +560,8 @@ export class Dashboard {
         const container = document.getElementById('recent-transactions');
         if (!container) return;
 
-        container.innerHTML = this.recentTransactions.map(t => `
+        const items = this.recentTransactions || [];
+        container.innerHTML = items.map(t => `
             <tr>
                 <td>${this.escapeHtml(t.id)}</td>
                 <td>${this.escapeHtml(t.time)}</td>
@@ -574,6 +639,7 @@ export class Dashboard {
     async render(params, state) {
         return `
             <div class="dashboard-page">
+                <div id="dashboard-error-banner" class="error-banner" hidden></div>
                 <div class="page-header">
                     <h1>Dashboard</h1>
                     <div class="header-actions">
@@ -660,16 +726,16 @@ export class Dashboard {
                 <!-- Charts Row -->
                 <div class="charts-grid">
                     <div class="chart-card">
-                        <canvas id="sales-chart"></canvas>
+                        <div class="chart-box"><canvas id="sales-chart"></canvas></div>
                     </div>
                     <div class="chart-card">
-                        <canvas id="category-chart"></canvas>
+                        <div class="chart-box"><canvas id="category-chart"></canvas></div>
                     </div>
                     <div class="chart-card">
-                        <canvas id="payment-chart"></canvas>
+                        <div class="chart-box"><canvas id="payment-chart"></canvas></div>
                     </div>
                     <div class="chart-card">
-                        <canvas id="hourly-chart"></canvas>
+                        <div class="chart-box"><canvas id="hourly-chart"></canvas></div>
                     </div>
                 </div>
 

@@ -2,6 +2,9 @@
  * XYNRA SYSTEM - Core Application Class
  */
 
+/** localStorage key used to persist the desktop sidebar collapsed preference. */
+const SIDEBAR_COLLAPSED_KEY = 'xynra_sidebar_collapsed';
+
 export class App {
     constructor(modules) {
         this.modules = modules;
@@ -76,6 +79,15 @@ export class App {
         const menuToggle = document.getElementById('menu-toggle');
         const sidebar = document.getElementById('sidebar');
         const sidebarOverlay = document.getElementById('sidebar-overlay');
+        const appShell = document.getElementById('app-shell');
+
+        // Restore persisted desktop collapsed preference on boot.
+        const persistedCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+        if (persistedCollapsed !== null && appShell) {
+            const isCollapsed = persistedCollapsed === 'true';
+            appShell.classList.toggle('sidebar-collapsed', isCollapsed);
+            if (menuToggle) menuToggle.setAttribute('aria-expanded', String(!isCollapsed));
+        }
 
         if (menuToggle && sidebar) {
             menuToggle.addEventListener('click', () => {
@@ -88,6 +100,13 @@ export class App {
                 this.closeSidebar();
             });
         }
+
+        // Close mobile drawer on Escape.
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && appShell && appShell.classList.contains('sidebar-open')) {
+                this.closeSidebar();
+            }
+        });
 
         // Sidebar navigation - route through hash so auth/role guards run
         document.querySelectorAll('.nav-link').forEach(link => {
@@ -515,8 +534,9 @@ export class App {
             }
             if (menuToggle) menuToggle.setAttribute('aria-expanded', String(isOpen));
         } else {
-            // Desktop: collapse/expand sidebar
+            // Desktop: collapse/expand sidebar + persist preference.
             const collapsed = app.classList.toggle('sidebar-collapsed');
+            try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(collapsed)); } catch (_) {}
             if (menuToggle) menuToggle.setAttribute('aria-expanded', String(collapsed));
         }
     }

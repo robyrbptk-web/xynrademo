@@ -8,7 +8,7 @@
     "build": "node scripts/build-check.mjs",
     "preview": "npx serve . -p 4173",
     "lint": "node scripts/build-check.mjs",
-    "test": "node --test test/api.test.mjs test/auth-routing.test.mjs test/features.test.mjs test/build.test.mjs"
+    "test": "node --test test/api.test.mjs test/auth-routing.test.mjs test/features.test.mjs test/offline.test.mjs test/build.test.mjs"
   },
   "keywords": [
     "pos",

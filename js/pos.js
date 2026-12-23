@@ -1,4 +1,6 @@
 // XYNRA SYSTEM - POS Module
+import * as OfflineDB from './offline-db.js';
+
 export class POS {
     constructor(state, api, ui, notification, modal, receiptService = null) {
         this.state = state;
@@ -844,9 +846,11 @@ export class POS {
             paid = total;
         }
 
-        // Create transaction
+        // Create transaction with a durable UUID used as the idempotency key.
+        const transactionId = crypto.randomUUID ? crypto.randomUUID() : ('TRX' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).substr(2, 4).toUpperCase());
         const transaction = {
-            id: this.generateId(),
+            id: transactionId,
+            clientTxId: transactionId, // idempotency key for sync dedup
             date: new Date().toISOString(),
             items: [...this.cart],
             subtotal,
@@ -860,21 +864,31 @@ export class POS {
             change: paid - total,
             customer: this.customer,
             user: this.state.get('user') || { id: '1', name: 'Admin' },
-            status: 'completed'
+            status: 'completed',
+            syncStatus: 'pending', // 'pending' | 'synced' | 'failed'
+            syncedAt: null,
+            lastError: null,
+            serverId: null
         };
 
         this.processing = true;
         this.updateCheckoutState();
 
-        // Persist the sale locally and finish the checkout flow. This runs both
-        // after a successful online save and after an offline queued save, so a
-        // cashier can always complete a transaction while the internet is down.
-        const finalizeSale = (offline) => {
+        // Persist the sale locally first (IndexedDB + state) so it survives
+        // browser close/restart. Then attempt to send to the server.
+        const finalizeSale = async (offline) => {
             const existing = this.state.get('transactions');
             const history = Array.isArray(existing) ? [...existing] : [];
             if (!history.some(t => t && t.id === transaction.id)) history.push(transaction);
             this.state.set('transactions', history.slice(-200));
             this.state.set('pos.lastTransaction', transaction);
+
+            // Durable local record with sync status.
+            try {
+                await OfflineDB.cacheTransaction({ ...transaction, syncStatus: offline ? 'pending' : 'synced' });
+            } catch (dbError) {
+                console.warn('[POS] IndexedDB cacheTransaction failed:', dbError);
+            }
 
             if (offline) {
                 this.notification.success(
@@ -894,13 +908,17 @@ export class POS {
                 this.notification.warning('Struk belum tercetak', 'Transaksi tersimpan dan dapat dicetak ulang dari Riwayat Transaksi.');
             }
             this.clearCart();
+            // The sale is now persisted and the cart cleared: allow the next
+            // checkout immediately, without waiting for background sync marking.
+            this.processing = false;
+            this.updateCheckoutState();
         };
 
         try {
-            await this.api.createTransaction(transaction);
-            // Transaction is safely saved first; notification/receipt handling
-            // below must never lose it or block the next customer.
-            finalizeSale(false);
+            await this.api.createTransaction(transaction, { idempotencyKey: transaction.clientTxId });
+            // Cache locally first (upsert + clear cart), then mark synced.
+            await finalizeSale(false);
+            try { await OfflineDB.updateTransactionSync(transaction.id, 'synced', transaction.id); } catch (_) {}
         } catch (error) {
             // Offline-first: API.request queues mutations made while offline and
             // rejects with a queued marker. Treat that as a completed local sale
@@ -911,9 +929,27 @@ export class POS {
                 (!navigator.onLine && /offline/i.test(error.message || ''))
             );
             if (queuedOffline) {
-                finalizeSale(true);
+                // Only enqueue here if API.request did not already persist an
+                // outbox item (queueId present), avoiding duplicate sync entries.
+                if (!error?.data?.queueId) {
+                    try {
+                        const syncManager = window.SyncManager || this.app?.modules?.syncManager;
+                        if (syncManager) {
+                            await syncManager.enqueue('create', '/transactions', transaction, transaction.clientTxId);
+                        }
+                    } catch (enqueueError) {
+                        console.warn('[POS] Failed to enqueue sync:', enqueueError);
+                    }
+                }
+                // Cache locally first (upsert + clear cart), then mark pending.
+                await finalizeSale(true);
+                try { await OfflineDB.updateTransactionSync(transaction.id, 'pending', null, 'Menunggu koneksi'); } catch (_) {}
             } else {
                 console.error('Payment error:', error);
+                try {
+                    await OfflineDB.cacheTransaction({ ...transaction, syncStatus: 'failed' });
+                    await OfflineDB.updateTransactionSync(transaction.id, 'failed', null, error.message || 'Gagal memproses pembayaran');
+                } catch (_) { /* local persistence unavailable */ }
                 this.notification.error('Gagal memproses pembayaran');
             }
         } finally {

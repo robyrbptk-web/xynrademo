@@ -80,7 +80,8 @@ const requiredFiles = [
     'js/settings.js',
     'js/stock-opname.js',
     'js/offline-db.js',
-    'js/sync-manager.js'
+    'js/sync-manager.js',
+    'js/connectivity.js'
 ];
 requiredFiles.forEach(requireFile);
 

@@ -1,4 +1,6 @@
 // XYNRA SYSTEM - Inventory Module
+import * as OfflineDB from './offline-db.js';
+
 export class Inventory {
     constructor(state, api, ui, notification, modal) {
         this.state = state;
@@ -18,6 +20,45 @@ export class Inventory {
         this.customers = [];
         this.suppliers = [];
         this._loaded = false;
+        this._stockModalProductId = null;
+        this._stockMovements = [];
+    }
+
+    isQueued(error) {
+        return !!error && (
+            error.data?.queued === true ||
+            (typeof this.api.isQueued === 'function' && this.api.isQueued(error)) ||
+            (error.status === 0 && /offline|queued/i.test(error.message || ''))
+        );
+    }
+
+    /**
+     * Mirror local inventory state into IndexedDB (normalized master-data
+     * stores + durable API snapshots) so offline mutations survive a reload.
+     */
+    async syncLocalCache(kinds = ['products', 'categories', 'units', 'customers', 'suppliers']) {
+        const set = new Set(Array.isArray(kinds) ? kinds : [kinds]);
+        try {
+            const payload = {};
+            if (set.has('products')) payload.products = this.products;
+            if (set.has('categories')) payload.categories = this.categories;
+            if (set.has('units')) payload.units = this.units;
+            if (set.has('customers')) payload.customers = this.customers;
+            if (set.has('suppliers')) payload.suppliers = this.suppliers;
+            if (Object.keys(payload).length) await OfflineDB.cacheMasterData(payload);
+
+            const snapshots = [];
+            if (set.has('products')) snapshots.push(['api_cache:/products?', this.products]);
+            if (set.has('categories')) snapshots.push(['api_cache:/categories', this.categories]);
+            if (set.has('units')) snapshots.push(['api_cache:/units', this.units]);
+            if (set.has('customers')) snapshots.push(['api_cache:/customers?', this.customers]);
+            if (set.has('suppliers')) snapshots.push(['api_cache:/suppliers?', this.suppliers]);
+            for (const [key, value] of snapshots) {
+                await OfflineDB.putData('meta', { key, value, updatedAt: new Date().toISOString() });
+            }
+        } catch (error) {
+            console.warn('[Inventory] Local cache sync failed:', error?.message || error);
+        }
     }
 
     async init(app) {
@@ -67,13 +108,26 @@ export class Inventory {
             this.customers = Array.isArray(customers) ? customers : [];
             this.suppliers = Array.isArray(suppliers) ? suppliers : [];
             this._loaded = true;
+            await this.syncLocalCache();
         } catch (error) {
             console.error('Error loading inventory data:', error);
-            this.products = this.getMockProducts();
-            this.categories = this.getMockCategories();
-            this.units = this.getMockUnits();
-            this.customers = [];
-            this.suppliers = [];
+            // Prefer the durable IndexedDB cache (real data from the last online
+            // session) before falling back to the legacy in-memory sample set.
+            let cached = null;
+            try {
+                cached = await OfflineDB.loadCachedMasterData();
+            } catch (_) { cached = null; }
+            this.products = Array.isArray(cached?.products) && cached.products.length
+                ? cached.products.map(p => this.normalizeProduct(p))
+                : this.getMockProducts();
+            this.categories = Array.isArray(cached?.categories) && cached.categories.length
+                ? cached.categories.filter(c => c && c.id !== 'all')
+                : this.getMockCategories();
+            this.units = Array.isArray(cached?.units) && cached.units.length
+                ? cached.units
+                : this.getMockUnits();
+            this.customers = Array.isArray(cached?.customers) ? cached.customers : [];
+            this.suppliers = Array.isArray(cached?.suppliers) ? cached.suppliers : [];
             this._loaded = true;
         }
     }
@@ -318,17 +372,30 @@ export class Inventory {
             this.notification.error('Nama pelanggan wajib diisi');
             return;
         }
+        let queued = false;
         try {
             if (id) {
-                await this.api.updateCustomer(id, customer);
+                try {
+                    await this.api.updateCustomer(id, customer);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 const idx = this.customers.findIndex(c => String(c.id) === String(id));
                 if (idx >= 0) this.customers[idx] = customer;
-                this.notification.success('Pelanggan diperbarui');
+                this.notification.success(queued ? 'Pelanggan diperbarui (offline)' : 'Pelanggan diperbarui');
             } else {
-                const saved = await this.api.createCustomer(customer);
+                let saved = null;
+                try {
+                    saved = await this.api.createCustomer(customer);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.customers.push({ ...customer, ...(saved && typeof saved === 'object' ? saved : {}) });
-                this.notification.success('Pelanggan ditambahkan');
+                this.notification.success(queued ? 'Pelanggan ditambahkan (offline)' : 'Pelanggan ditambahkan');
             }
+            if (queued) await this.syncLocalCache('customers');
             this.modal.close('customer-modal');
             this.renderCustomersTable();
         } catch (error) {
@@ -338,11 +405,19 @@ export class Inventory {
 
     deleteCustomer(id) {
         this.modal.confirm('Hapus Pelanggan', 'Yakin ingin menghapus pelanggan ini?', async () => {
+            let queued = false;
             try {
-                await this.api.deleteCustomer(id);
+                try {
+                    await this.api.deleteCustomer(id);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.customers = this.customers.filter(c => String(c.id) !== String(id));
+                await this.syncLocalCache('customers');
+                try { await OfflineDB.deleteData('customers', id); } catch (_) {}
                 this.renderCustomersTable();
-                this.notification.success('Pelanggan dihapus');
+                this.notification.success(queued ? 'Pelanggan dihapus (offline)' : 'Pelanggan dihapus');
             } catch (error) {
                 this.notification.error('Gagal menghapus pelanggan');
             }
@@ -456,17 +531,30 @@ export class Inventory {
             this.notification.error('Nama supplier wajib diisi');
             return;
         }
+        let queued = false;
         try {
             if (id) {
-                await this.api.updateSupplier(id, supplier);
+                try {
+                    await this.api.updateSupplier(id, supplier);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 const idx = this.suppliers.findIndex(s => String(s.id) === String(id));
                 if (idx >= 0) this.suppliers[idx] = supplier;
-                this.notification.success('Supplier diperbarui');
+                this.notification.success(queued ? 'Supplier diperbarui (offline)' : 'Supplier diperbarui');
             } else {
-                const saved = await this.api.createSupplier(supplier);
+                let saved = null;
+                try {
+                    saved = await this.api.createSupplier(supplier);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.suppliers.push({ ...supplier, ...(saved && typeof saved === 'object' ? saved : {}) });
-                this.notification.success('Supplier ditambahkan');
+                this.notification.success(queued ? 'Supplier ditambahkan (offline)' : 'Supplier ditambahkan');
             }
+            if (queued) await this.syncLocalCache('suppliers');
             this.modal.close('supplier-modal');
             this.renderSuppliersTable();
         } catch (error) {
@@ -476,11 +564,19 @@ export class Inventory {
 
     deleteSupplier(id) {
         this.modal.confirm('Hapus Supplier', 'Yakin ingin menghapus supplier ini?', async () => {
+            let queued = false;
             try {
-                await this.api.deleteSupplier(id);
+                try {
+                    await this.api.deleteSupplier(id);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.suppliers = this.suppliers.filter(s => String(s.id) !== String(id));
+                await this.syncLocalCache('suppliers');
+                try { await OfflineDB.deleteData('suppliers', id); } catch (_) {}
                 this.renderSuppliersTable();
-                this.notification.success('Supplier dihapus');
+                this.notification.success(queued ? 'Supplier dihapus (offline)' : 'Supplier dihapus');
             } catch (error) {
                 this.notification.error('Gagal menghapus supplier');
             }
@@ -739,18 +835,30 @@ export class Inventory {
             return;
         }
 
+        let queued = false;
         try {
             if (this.editingProduct) {
-                await this.api.updateProduct(product.id, product);
+                try {
+                    await this.api.updateProduct(product.id, product);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 const idx = this.products.findIndex(p => p.id === product.id);
                 if (idx >= 0) this.products[idx] = product;
-                this.notification.success('Produk diperbarui');
+                this.notification.success(queued ? 'Produk diperbarui (offline)' : 'Produk diperbarui');
             } else {
-                await this.api.createProduct(product);
+                try {
+                    await this.api.createProduct(product);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.products.push(product);
-                this.notification.success('Produk ditambahkan');
+                this.notification.success(queued ? 'Produk ditambahkan (offline)' : 'Produk ditambahkan');
             }
-            
+
+            await this.syncLocalCache('products');
             this.modal.close('product-modal');
             this.renderTable();
         } catch (error) {
@@ -761,40 +869,219 @@ export class Inventory {
 
     async deleteProduct(id) {
         this.modal.confirm('Hapus Produk', 'Yakin ingin menghapus produk ini?', async () => {
+            let queued = false;
             try {
-                await this.api.deleteProduct(id);
+                try {
+                    await this.api.deleteProduct(id);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.products = this.products.filter(p => p.id !== id);
+                await this.syncLocalCache('products');
+                try { await OfflineDB.deleteData('products', id); } catch (_) {}
                 this.renderTable();
-                this.notification.success('Produk dihapus');
+                this.notification.success(queued ? 'Produk dihapus (offline)' : 'Produk dihapus');
             } catch (error) {
                 this.notification.error('Gagal menghapus produk');
             }
         });
     }
 
-    adjustStock(productId) {
-        const product = this.products.find(p => p.id === productId);
+    async loadStockMovements(productId, { useRemote = true } = {}) {
+        const pid = String(productId);
+        let remote = [];
+        if (useRemote) {
+            try {
+                const result = await this.api.getStockMovements(pid);
+                remote = Array.isArray(result) ? result : (Array.isArray(result?.data) ? result.data : []);
+                for (const mv of remote) {
+                    if (!mv) continue;
+                    try { await OfflineDB.cacheStockMovement({ ...mv, productId: String(mv.productId ?? pid) }); } catch (_) {}
+                }
+            } catch (_) { remote = []; }
+        }
+        let local = [];
+        try { local = (await OfflineDB.getStockMovements(pid)) || []; } catch (_) { local = []; }
+        const map = new Map();
+        [...local, ...remote].forEach(mv => {
+            if (!mv) return;
+            const id = String(mv.id ?? `${mv.productId}-${mv.createdAt}`);
+            if (!map.has(id)) map.set(id, { ...mv, productId: String(mv.productId ?? pid) });
+        });
+        this._stockMovements = Array.from(map.values())
+            .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        return this._stockMovements;
+    }
+
+    async adjustStock(productId) {
+        const product = this.products.find(p => String(p.id) === String(productId));
         if (!product) return;
 
-        this.modal.prompt('Penyesuaian Stok', `${product.name} (Stok: ${product.stock})`, product.stock.toString(), async (value) => {
-            const newStock = parseInt(value);
-            if (isNaN(newStock) || newStock < 0) {
-                this.notification.error('Stok tidak valid');
-                return;
+        const movements = await this.loadStockMovements(productId);
+        const renderMovementRows = (list) => {
+            if (!list.length) {
+                return '<tr><td colspan="4" class="text-center text-muted">Belum ada riwayat pergerakan stok</td></tr>';
             }
+            const typeLabels = { in: 'Masuk', out: 'Keluar', adjustment: 'Penyesuaian', sale: 'Penjualan', sale_offline: 'Penjualan Offline', opname: 'Stock Opname' };
+            const badgeColors = { in: 'success', out: 'danger', adjustment: 'warning', sale: 'info', sale_offline: 'info', opname: 'primary' };
+            return list.map(mv => {
+                const qty = Number(mv.quantity ?? 0);
+                const type = String(mv.type || 'adjustment');
+                const pending = mv.syncStatus === 'pending' || mv.syncStatus === 'failed';
+                return `
+                    <tr>
+                        <td>${this.escapeHtml(this.formatDateTime ? this.formatDateTime(mv.createdAt) : new Date(mv.createdAt || Date.now()).toLocaleString('id-ID'))}</td>
+                        <td><span class="badge bg-${badgeColors[type] || 'secondary'}">${this.escapeHtml(typeLabels[type] || type)}</span>${pending ? ' <span class="badge bg-warning">Menunggu Sinkron</span>' : ''}</td>
+                        <td class="text-end ${qty >= 0 ? 'text-success' : 'text-danger'}">${qty > 0 ? '+' : ''}${qty}</td>
+                        <td>${this.escapeHtml(mv.note || mv.reason || '-')}</td>
+                    </tr>
+                `;
+            }).join('');
+        };
 
-            const adjustment = newStock - product.stock;
-            product.stock = newStock;
-            product.updatedAt = new Date().toISOString();
-
-            try {
-                await this.api.adjustStock(productId, adjustment);
-                this.renderTable();
-                this.notification.success(`Stok diperbarui: ${adjustment > 0 ? '+' : ''}${adjustment}`, undefined, { category: 'inventory_adjustment' });
-            } catch (error) {
-                this.notification.error('Gagal menyesuaikan stok');
-            }
+        this.modal.show({
+            title: `Stok Produk — ${product.name}`,
+            size: 'md',
+            content: `
+                <div class="stock-adjust-panel">
+                    <div class="stock-current-box">
+                        <span class="text-muted small">Stok saat ini</span>
+                        <strong id="stock-current-value">${Number(product.stock) || 0}</strong>
+                        <span class="text-muted small">${this.escapeHtml(this.units.find(u => u.id === product.unit)?.name || product.unit || '')}</span>
+                    </div>
+                    <form id="stock-adjust-form" class="stock-adjust-form">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label for="stock-adjust-type">Jenis Pergerakan</label>
+                                <select id="stock-adjust-type" class="form-select">
+                                    <option value="in">Stok Masuk (+)</option>
+                                    <option value="out">Stok Keluar (-)</option>
+                                    <option value="adjustment">Penyesuaian Stok (jumlah fisik)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="stock-adjust-qty" id="stock-adjust-qty-label">Jumlah</label>
+                                <input type="number" id="stock-adjust-qty" class="form-input" min="0" step="1" required placeholder="0">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="stock-adjust-note">Catatan / Alasan</label>
+                            <input type="text" id="stock-adjust-note" class="form-input" placeholder="Contoh: Restock supplier, barang rusak, stok opname">
+                        </div>
+                        <div class="form-actions">
+                            <button type="button" class="btn btn-secondary" data-modal-close>Batal</button>
+                            <button type="submit" class="btn btn-primary" id="stock-adjust-submit">Simpan Pergerakan</button>
+                        </div>
+                    </form>
+                    <div class="stock-history-block">
+                        <h4>Riwayat Pergerakan Stok</h4>
+                        <div class="table-responsive">
+                            <table class="table table-sm" id="stock-movement-table">
+                                <thead><tr><th>Waktu</th><th>Jenis</th><th class="text-end">Qty</th><th>Catatan</th></tr></thead>
+                                <tbody id="stock-movement-body">${renderMovementRows(movements)}</tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            `
         });
+
+        const bindStockForm = () => {
+            const form = document.getElementById('stock-adjust-form');
+            const typeEl = document.getElementById('stock-adjust-type');
+            const qtyLabel = document.getElementById('stock-adjust-qty-label');
+            if (typeEl && qtyLabel) {
+                typeEl.addEventListener('change', () => {
+                    qtyLabel.textContent = typeEl.value === 'adjustment' ? 'Jumlah Fisik (Stok Baru)' : 'Jumlah';
+                });
+            }
+            form?.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                if (!form.reportValidity()) return;
+                const type = document.getElementById('stock-adjust-type')?.value || 'in';
+                const raw = Number(document.getElementById('stock-adjust-qty')?.value);
+                const note = String(document.getElementById('stock-adjust-note')?.value || '').trim();
+                if (!Number.isFinite(raw) || raw < 0 || !Number.isInteger(raw)) {
+                    this.notification.error('Jumlah stok tidak valid');
+                    return;
+                }
+
+                const current = this.products.find(p => String(p.id) === String(productId));
+                if (!current) return;
+                const before = Number(current.stock) || 0;
+                let adjustment;
+                if (type === 'in') adjustment = raw;
+                else if (type === 'out') {
+                    if (raw > before) {
+                        this.notification.error('Stok keluar melebihi stok tersedia');
+                        return;
+                    }
+                    adjustment = -raw;
+                } else {
+                    adjustment = raw - before;
+                }
+                if (adjustment === 0) {
+                    this.notification.info('Tidak ada perubahan stok');
+                    return;
+                }
+
+                const after = before + adjustment;
+                let queued = false;
+                const submitBtn = document.getElementById('stock-adjust-submit');
+                if (submitBtn) submitBtn.disabled = true;
+                try {
+                    await this.api.adjustStock(productId, adjustment, note || type);
+                } catch (error) {
+                    if (!this.isQueued(error)) {
+                        this.notification.error('Gagal menyesuaikan stok');
+                        if (submitBtn) submitBtn.disabled = false;
+                        return;
+                    }
+                    queued = true;
+                }
+
+                // Mutate local operational cache only after the API accepted or
+                // durably queued the mutation (unsynced changes survive reload).
+                current.stock = after;
+                current.updatedAt = new Date().toISOString();
+                const movement = {
+                    id: 'mv_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+                    productId: String(productId),
+                    type,
+                    quantity: adjustment,
+                    stockBefore: before,
+                    stockAfter: after,
+                    note: note || (type === 'in' ? 'Stok masuk' : type === 'out' ? 'Stok keluar' : 'Penyesuaian stok'),
+                    syncStatus: queued ? 'pending' : 'synced',
+                    createdAt: new Date().toISOString()
+                };
+                try { await OfflineDB.cacheStockMovement(movement); } catch (_) {}
+                this._stockMovements = [movement, ...(this._stockMovements || [])];
+                await this.syncLocalCache('products');
+
+                const currentEl = document.getElementById('stock-current-value');
+                if (currentEl) currentEl.textContent = String(after);
+                const tbody = document.getElementById('stock-movement-body');
+                if (tbody) tbody.innerHTML = renderMovementRows(this._stockMovements);
+                const qtyEl = document.getElementById('stock-adjust-qty');
+                if (qtyEl) qtyEl.value = '';
+                const noteEl = document.getElementById('stock-adjust-note');
+                if (noteEl) noteEl.value = '';
+                if (submitBtn) submitBtn.disabled = false;
+
+                this.renderTable();
+                this.notification.success(
+                    `Stok diperbarui: ${adjustment > 0 ? '+' : ''}${adjustment}${queued ? ' (offline, akan disinkronkan)' : ''}`,
+                    undefined,
+                    { category: 'inventory_adjustment' }
+                );
+            });
+        };
+        // Modal content is injected synchronously; bind right away so a fast
+        // submit can never race with a deferred listener attachment.
+        if (document.getElementById('stock-adjust-form')) bindStockForm();
+        else setTimeout(bindStockForm, 0);
     }
 
     openCategoryModal(categoryId = null) {
@@ -843,17 +1130,30 @@ export class Inventory {
             return;
         }
 
+        let queued = false;
         try {
             if (formData.get('id')) {
-                await this.api.updateCategory(id, { name });
+                try {
+                    await this.api.updateCategory(id, { name });
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 const idx = this.categories.findIndex(c => c.id === id);
                 if (idx >= 0) this.categories[idx] = { ...this.categories[idx], name };
-                this.notification.success('Kategori diperbarui');
+                this.notification.success(queued ? 'Kategori diperbarui (offline)' : 'Kategori diperbarui');
             } else {
-                const saved = await this.api.createCategory({ name });
+                let saved = null;
+                try {
+                    saved = await this.api.createCategory({ name });
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.categories.push({ id, name, ...(saved && typeof saved === 'object' ? saved : {}) });
-                this.notification.success('Kategori ditambahkan');
+                this.notification.success(queued ? 'Kategori ditambahkan (offline)' : 'Kategori ditambahkan');
             }
+            await this.syncLocalCache('categories');
             this.modal.close();
             this.refreshCategoriesTable();
             this.renderCategoryOptions();
@@ -868,12 +1168,20 @@ export class Inventory {
             return;
         }
         this.modal.confirm('Hapus Kategori', 'Yakin ingin menghapus kategori ini?', async () => {
+            let queued = false;
             try {
-                await this.api.deleteCategory(id);
+                try {
+                    await this.api.deleteCategory(id);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.categories = this.categories.filter(c => c.id !== id);
+                await this.syncLocalCache('categories');
+                try { await OfflineDB.deleteData('categories', id); } catch (_) {}
                 this.refreshCategoriesTable();
                 this.renderCategoryOptions();
-                this.notification.success('Kategori dihapus');
+                this.notification.success(queued ? 'Kategori dihapus (offline)' : 'Kategori dihapus');
             } catch (error) {
                 this.notification.error('Gagal menghapus kategori');
             }
@@ -929,22 +1237,35 @@ export class Inventory {
             return;
         }
 
+        let queued = false;
         try {
             if (originalId) {
-                await this.api.updateUnit(originalId, { name });
+                try {
+                    await this.api.updateUnit(originalId, { name });
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 const idx = this.units.findIndex(u => u.id === originalId);
                 if (idx >= 0) this.units[idx] = { id: originalId, name };
-                this.notification.success('Satuan diperbarui');
+                this.notification.success(queued ? 'Satuan diperbarui (offline)' : 'Satuan diperbarui');
             } else {
                 if (this.units.some(u => u.id === code)) {
                     this.notification.error('Kode satuan sudah digunakan');
                     return;
                 }
-                const saved = await this.api.createUnit({ id: code, name });
+                let saved = null;
+                try {
+                    saved = await this.api.createUnit({ id: code, name });
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 // Keep the unit code as the local id so product.unit values match options
                 this.units.push({ ...(saved && typeof saved === 'object' ? saved : {}), id: code, name });
-                this.notification.success('Satuan ditambahkan');
+                this.notification.success(queued ? 'Satuan ditambahkan (offline)' : 'Satuan ditambahkan');
             }
+            await this.syncLocalCache('units');
             this.modal.close();
             this.refreshUnitsTable();
             this.renderUnitOptions();
@@ -959,12 +1280,20 @@ export class Inventory {
             return;
         }
         this.modal.confirm('Hapus Satuan', 'Yakin ingin menghapus satuan ini?', async () => {
+            let queued = false;
             try {
-                await this.api.deleteUnit(id);
+                try {
+                    await this.api.deleteUnit(id);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.units = this.units.filter(u => u.id !== id);
+                await this.syncLocalCache('units');
+                try { await OfflineDB.deleteData('units', id); } catch (_) {}
                 this.refreshUnitsTable();
                 this.renderUnitOptions();
-                this.notification.success('Satuan dihapus');
+                this.notification.success(queued ? 'Satuan dihapus (offline)' : 'Satuan dihapus');
             } catch (error) {
                 this.notification.error('Gagal menghapus satuan');
             }

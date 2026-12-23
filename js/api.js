@@ -1,7 +1,41 @@
 /**
  * XYNRA SYSTEM - API Client
  * Handles all server communication with Supabase
+ *
+ * Offline-first behaviour:
+ *  - Successful GET responses are snapshotted in IndexedDB (generic meta cache
+ *    plus dedicated master-data stores) and served back when the backend is
+ *    unreachable, so products/categories/customers remain available offline.
+ *  - Mutations that fail because the network/backend is unreachable are placed
+ *    in the durable IndexedDB sync outbox (via SyncManager when available) and
+ *    rejected with APIError(0, 'Offline - request queued', { queued: true }).
+ *  - FormData payloads are never JSON-stringified or persisted to the outbox.
  */
+
+import * as OfflineDB from './offline-db.js';
+
+const MASTER_ENDPOINT_STORES = {
+    '/products': 'products',
+    '/categories': 'categories',
+    '/units': 'units',
+    '/customers': 'customers',
+    '/suppliers': 'suppliers',
+    '/printers': 'printers',
+    '/settings/tax-rates': 'taxRates',
+    '/settings/payment-methods': 'paymentMethods'
+};
+
+function normalizeEndpoint(endpoint) {
+    return String(endpoint || '').split('?')[0];
+}
+
+function isNetworkFailureError(error) {
+    if (!error) return false;
+    if (error instanceof TypeError) return true;
+    if (error.status === 0) return true;
+    if (typeof error.status === 'number' && error.status >= 500) return true;
+    return /network|offline|failed to fetch|fetch failed|load failed/i.test(error.message || '');
+}
 
 export class API {
     constructor(state) {
@@ -139,6 +173,11 @@ export class API {
             config.body = isFormData ? data : JSON.stringify(data);
         }
 
+        // Idempotency key header for durable offline sync (deduplication on server).
+        if (options.idempotencyKey) {
+            headers['Idempotency-Key'] = options.idempotencyKey;
+        }
+
         // Check cache for GET requests
         if (method === 'GET' && !options.skipCache) {
             const cached = this.getCache(url);
@@ -155,9 +194,10 @@ export class API {
 
             const result = await response.json();
 
-            // Cache GET responses
+            // Cache GET responses (memory + durable IndexedDB snapshot)
             if (method === 'GET' && !options.skipCache) {
                 this.setCache(url, result);
+                await this.cacheGetResponse(endpoint, result);
             } else if (method !== 'GET') {
                 // Mutations can invalidate cached reads
                 this.clearCache();
@@ -165,13 +205,120 @@ export class API {
 
             return result;
         } catch (error) {
-            // If offline, queue mutation requests
-            if (!navigator.onLine && method !== 'GET') {
-                this.queueRequest(method, endpoint, data, options);
-                throw new APIError(0, 'Offline - request queued', { queued: true });
+            const isNetworkFailure = isNetworkFailureError(error);
+
+            // Reads: serve the last durable snapshot when the backend is unreachable.
+            if (method === 'GET' && isNetworkFailure) {
+                const cached = await this.readCachedGetResponse(endpoint);
+                if (cached !== null && cached !== undefined) return cached;
+                throw error;
+            }
+
+            // Writes: queue mutation requests on any network/backend failure (not
+            // only when navigator.onLine reports offline — that flag is unreliable).
+            // A failed fetch / status 0 / 5xx means the server could not be reached.
+            if (isNetworkFailure && method !== 'GET' && !options.skipQueue && !isFormData) {
+                let queueId = null;
+                try {
+                    queueId = await this.enqueueDurableMutation(method, endpoint, data, options);
+                } catch (queueError) {
+                    console.warn('[API] Durable queue failed, falling back to memory queue:', queueError?.message || queueError);
+                    this.queueRequest(method, endpoint, data, options);
+                }
+                throw new APIError(0, 'Offline - request queued', { queued: true, queueId });
             }
             throw error;
         }
+    }
+
+    // ===== Offline cache helpers =====
+
+    /**
+     * Persist a successful GET response in IndexedDB.
+     * Master-data lists also populate their dedicated normalized stores.
+     */
+    async cacheGetResponse(endpoint, result) {
+        try {
+            const base = normalizeEndpoint(endpoint);
+            if (MASTER_ENDPOINT_STORES[base] && Array.isArray(result)) {
+                const storeKey = MASTER_ENDPOINT_STORES[base];
+                await OfflineDB.cacheMasterData({ [storeKey]: result });
+            }
+            if (base === '/settings' && result && typeof result === 'object') {
+                const payload = {};
+                if (Array.isArray(result.taxRates)) payload.taxRates = result.taxRates;
+                if (Array.isArray(result.paymentMethods)) payload.paymentMethods = result.paymentMethods;
+                if (Array.isArray(result.printers)) payload.printers = result.printers;
+                if (Object.keys(payload).length) await OfflineDB.cacheMasterData(payload);
+            }
+            if (result !== undefined) {
+                await OfflineDB.putData('meta', {
+                    key: `api_cache:${endpoint}`,
+                    value: result,
+                    updatedAt: new Date().toISOString()
+                });
+            }
+        } catch (cacheError) {
+            console.warn('[API] Failed to persist offline GET cache:', cacheError?.message || cacheError);
+        }
+    }
+
+    /**
+     * Read a durable GET snapshot. Falls back to the dedicated master store for
+     * plain list endpoints when no generic snapshot exists yet.
+     */
+    async readCachedGetResponse(endpoint) {
+        try {
+            const row = await OfflineDB.getData('meta', `api_cache:${endpoint}`);
+            if (row && row.value !== undefined && row.value !== null) return row.value;
+
+            const base = normalizeEndpoint(endpoint);
+            const storeKey = MASTER_ENDPOINT_STORES[base];
+            const query = String(endpoint || '').split('?')[1] || '';
+            if (storeKey && query === '') {
+                const cached = await OfflineDB.loadCachedMasterData();
+                const list = cached?.[storeKey];
+                if (Array.isArray(list) && list.length) return list;
+            }
+        } catch (_) { /* IndexedDB unavailable */ }
+        return null;
+    }
+
+    /**
+     * Queue a failed mutation into the durable IndexedDB outbox. Prefers the
+     * SyncManager (which notifies listeners and schedules a retry) and falls
+     * back to writing the outbox directly.
+     */
+    async enqueueDurableMutation(method, endpoint, data, options = {}) {
+        const upper = String(method || '').toUpperCase();
+        const type = upper === 'POST' ? 'create' : upper === 'DELETE' ? 'delete' : 'update';
+        const key = options.idempotencyKey || data?.clientTxId || this.generateIdempotencyKey();
+        const syncManager = typeof window !== 'undefined' ? window.SyncManager : null;
+        if (syncManager && typeof syncManager.enqueue === 'function') {
+            return syncManager.enqueue(type, endpoint, data, key);
+        }
+        return OfflineDB.enqueueSync(type, endpoint, data, key);
+    }
+
+    generateIdempotencyKey() {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            const v = c === 'x' ? r : (r & 0x3) | 0x8;
+            return v.toString(16);
+        });
+    }
+
+    /**
+     * True when an error means "mutation was durably queued for offline sync".
+     */
+    isQueued(error) {
+        return !!error && (
+            error.data?.queued === true ||
+            (error.status === 0 && /offline|queued/i.test(error.message || ''))
+        );
     }
 
     // Convenience methods

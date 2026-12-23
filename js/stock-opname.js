@@ -1,4 +1,6 @@
-// XYNRA SYSTEM - Stock Opname Module
+// XYNRA SYSTEM - Stock Opname Module (offline-capable)
+import * as OfflineDB from './offline-db.js';
+
 export class StockOpname {
     constructor(state, api, ui, notification, modal) {
         this.state = state;
@@ -26,34 +28,70 @@ export class StockOpname {
         }
     }
 
+    isQueued(error) {
+        return !!error && (
+            error.data?.queued === true ||
+            (typeof this.api.isQueued === 'function' && this.api.isQueued(error)) ||
+            (error.status === 0 && /offline|queued/i.test(error.message || ''))
+        );
+    }
+
+    hydrateSessions(list) {
+        this._sessionDetails = new Map();
+        this.sessions = (Array.isArray(list) ? list : []).filter(Boolean).map(session => {
+            const detail = { ...session };
+            this._sessionDetails.set(String(session.id), detail);
+            const itemCount = Array.isArray(session.items)
+                ? session.items.length
+                : (session.items ?? 0);
+            return { ...session, items: itemCount };
+        });
+    }
+
+    async loadOfflineFallback() {
+        let cached = null;
+        try { cached = await OfflineDB.loadCachedMasterData(); } catch (_) {}
+        const inventoryProducts = this.app?.modules?.inventory?.products;
+        this.products = Array.isArray(cached?.products) && cached.products.length
+            ? cached.products
+            : (Array.isArray(inventoryProducts) && inventoryProducts.length ? inventoryProducts : this.getMockProducts());
+
+        let cachedSessions = [];
+        try { cachedSessions = (await OfflineDB.getStockOpnameSessions()) || []; } catch (_) {}
+        // Merge cached sessions (with items arrays, written by offline save) so
+        // they can be reopened offline without losing counted quantities.
+        const base = this.getMockSessions();
+        const byId = new Map(base.map(s => [String(s.id), s]));
+        for (const s of cachedSessions) {
+            if (s) byId.set(String(s.id), { ...(byId.get(String(s.id)) || {}), ...s });
+        }
+        this.hydrateSessions(Array.from(byId.values()));
+    }
+
     async loadData() {
         try {
             const [products, sessions] = await Promise.all([
                 this.api.getProducts(),
                 this.api.getStockOpnameSessions()
             ]);
+            const cached = await OfflineDB.loadCachedMasterData().catch(() => null);
             const inventoryProducts = this.app?.modules?.inventory?.products;
             this.products = Array.isArray(products) && products.length
                 ? products
-                : (Array.isArray(inventoryProducts) && inventoryProducts.length ? inventoryProducts : this.getMockProducts());
+                : (Array.isArray(inventoryProducts) && inventoryProducts.length
+                    ? inventoryProducts
+                    : (Array.isArray(cached?.products) && cached.products.length ? cached.products : this.getMockProducts()));
 
             const list = Array.isArray(sessions) ? sessions : this.getMockSessions();
-            this._sessionDetails = new Map();
-            this.sessions = list.map(session => {
-                const detail = { ...session };
-                this._sessionDetails.set(String(session.id), detail);
-                const itemCount = Array.isArray(session.items)
-                    ? session.items.length
-                    : (session.items ?? 0);
-                return { ...session, items: itemCount };
-            });
+            this.hydrateSessions(list);
+            // Persist fetched sessions for offline read.
+            for (const session of list) {
+                try { await OfflineDB.cacheStockOpname(session); } catch (_) {}
+            }
             this._loaded = true;
         } catch (error) {
             console.error('Error loading stock opname data:', error);
-            const inventoryProducts = this.app?.modules?.inventory?.products;
-            this.products = Array.isArray(inventoryProducts) && inventoryProducts.length ? inventoryProducts : this.getMockProducts();
-            this._sessionDetails = new Map();
-            this.sessions = this.getMockSessions();
+            await this.loadOfflineFallback();
             this._loaded = true;
         }
     }
@@ -208,10 +246,17 @@ export class StockOpname {
 
     deleteSession(sessionId) {
         this.modal.confirm('Hapus Sesi', 'Yakin ingin menghapus sesi ini?', async () => {
+            let queued = false;
             try {
-                await this.api.deleteStockOpnameSession(sessionId);
+                try {
+                    await this.api.deleteStockOpnameSession(sessionId);
+                } catch (error) {
+                    if (!this.isQueued(error)) throw error;
+                    queued = true;
+                }
                 this.sessions = this.sessions.filter(s => s.id !== sessionId);
                 this._sessionDetails.delete(String(sessionId));
+                try { await OfflineDB.deleteData('stockOpname', sessionId); } catch (_) {}
                 if (this.currentSession?.id === sessionId) {
                     this.currentSession = null;
                     this.opnameItems = [];
@@ -220,7 +265,7 @@ export class StockOpname {
                 } else {
                     this.renderSessionList();
                 }
-                this.notification.success('Sesi dihapus');
+                this.notification.success(queued ? 'Sesi dihapus (offline)' : 'Sesi dihapus');
             } catch (error) {
                 this.notification.error('Gagal menghapus sesi');
             }
@@ -707,21 +752,29 @@ export class StockOpname {
         this.currentSession.items = this.opnameItems;
         this.currentSession.updatedAt = new Date().toISOString();
 
+        let queued = false;
         try {
-            await this.api.saveStockOpnameSession(this.currentSession);
+            try {
+                await this.api.saveStockOpnameSession(this.currentSession);
+            } catch (error) {
+                if (!this.isQueued(error)) throw error;
+                queued = true;
+            }
 
-            // Update local sessions list
+            // Update local sessions list + durable offline snapshot (works offline).
             const idx = this.sessions.findIndex(s => s.id === this.currentSession.id);
             const summary = { ...this.getSessionSummary(), items: this.opnameItems.length };
-            this._sessionDetails.set(String(this.currentSession.id), { ...this.currentSession, items: [...this.opnameItems] });
+            const detail = { ...this.currentSession, items: [...this.opnameItems] };
+            this._sessionDetails.set(String(this.currentSession.id), detail);
             if (idx >= 0) {
                 this.sessions[idx] = { ...this.currentSession, ...summary };
             } else {
                 this.sessions.unshift({ ...this.currentSession, ...summary });
             }
+            try { await OfflineDB.cacheStockOpname(detail); } catch (_) {}
 
             this.renderSessionList();
-            this.notification.success('Draft disimpan');
+            this.notification.success(queued ? 'Draft disimpan (offline, akan disinkronkan)' : 'Draft disimpan');
         } catch (error) {
             this.notification.error('Gagal menyimpan draft');
         }
@@ -779,40 +832,60 @@ export class StockOpname {
         const summary = this.getSessionSummary();
         Object.assign(this.currentSession, summary);
 
+        let queued = false;
+        let stockOffline = false;
         try {
-            await this.api.completeStockOpnameSession(this.currentSession);
+            try {
+                await this.api.completeStockOpnameSession(this.currentSession);
+            } catch (error) {
+                if (!this.isQueued(error)) throw error;
+                queued = true;
+            }
 
-            // Apply stock adjustments
+            // Apply stock adjustments. Each adjustment is durable: if the
+            // backend became unreachable it is queued in the IndexedDB outbox.
             for (const item of this.opnameItems) {
                 if (item.variance !== null && item.variance !== 0) {
-                    await this.api.adjustStock(item.productId, item.variance);
+                    try {
+                        await this.api.adjustStock(item.productId, item.variance);
+                    } catch (error) {
+                        if (!this.isQueued(error)) throw error;
+                        stockOffline = true;
+                    }
                     // Update local product stock
-                    const product = this.products.find(p => p.id === item.productId);
+                    const product = this.products.find(p => String(p.id) === String(item.productId));
                     if (product) product.stock = item.countedStock;
                 }
             }
 
-            // Update local sessions list
+            // Update local sessions list + cache
             const idx = this.sessions.findIndex(s => s.id === this.currentSession.id);
-            this._sessionDetails.set(String(this.currentSession.id), { ...this.currentSession, items: [...this.opnameItems] });
+            const detail = { ...this.currentSession, items: [...this.opnameItems] };
+            this._sessionDetails.set(String(this.currentSession.id), detail);
             const summaryRow = { ...this.currentSession, ...summary, items: this.opnameItems.length };
             if (idx >= 0) {
                 this.sessions[idx] = summaryRow;
             } else {
                 this.sessions.unshift(summaryRow);
             }
+            try { await OfflineDB.cacheStockOpname(detail); } catch (_) {}
+
+            // Keep inventory cache in sync (stock is server-authoritative; the
+            // local mirror reflects confirmed or durably queued adjustments).
+            const inv = this.app?.modules?.inventory;
+            if (inv) {
+                inv.products = this.products;
+                if (typeof inv.syncLocalCache === 'function') {
+                    try { await inv.syncLocalCache('products'); } catch (_) {}
+                }
+                try { inv.renderTable(); } catch (_) {}
+            }
 
             // Refresh the current session view so completed sessions become
             // read-only and the draft/complete buttons are hidden immediately.
             this.renderSession();
-            this.notification.success('Stock opname selesai. Stok diperbarui.', undefined, { category: 'stock_opname_completed' });
-
-            // Refresh inventory if available
-            const inv = this.app?.modules?.inventory;
-            if (inv) {
-                inv.products = this.products;
-                inv.renderTable();
-            }
+            const offlineNote = (queued || stockOffline) ? ' (offline, akan disinkronkan)' : '';
+            this.notification.success(`Stock opname selesai. Stok diperbarui.${offlineNote}`, undefined, { category: 'stock_opname_completed' });
         } catch (error) {
             this.notification.error('Gagal menyelesaikan stock opname');
         }

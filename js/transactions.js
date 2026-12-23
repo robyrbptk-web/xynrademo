@@ -1,7 +1,10 @@
 /**
  * XYNRA SYSTEM - Transaction History Module
  * Lists completed transactions with filtering, detail view and receipt reprint.
+ * Merges API history with durable IndexedDB offline transactions and shows
+ * sync status badges (Pending Sync / Synced / Sync Failed).
  */
+import * as OfflineDB from './offline-db.js';
 
 export class Transactions {
     constructor(state, api, ui, notification, modal, receiptService = null) {
@@ -12,9 +15,12 @@ export class Transactions {
         this.modal = modal;
         this.receiptService = receiptService;
         this.transactions = [];
-        this.filters = { search: '', payment: '', status: '' };
+        this.filters = { search: '', payment: '', status: '', sync: '' };
         this._loaded = false;
         this._bound = false;
+        this._lastSyncPending = 0;
+        this._unsubscribeSync = null;
+        this._syncListenerAttached = false;
     }
 
     get receipt() {
@@ -23,10 +29,51 @@ export class Transactions {
 
     async init(app) {
         this.app = app;
-        this.filters = { search: '', payment: '', status: '' };
+        this.filters = { search: '', payment: '', status: '', sync: '' };
         this.bindEvents();
         await this.loadData();
         this.renderList();
+        // Refresh the list (sync badges) when the outbox finishes a sync pass.
+        const refreshAfterSync = (event) => {
+            if (event?.type === 'sync-complete' || event?.type === 'idle') {
+                this.loadData().then(() => this.renderList()).catch(() => {});
+            }
+        };
+        this._onSyncEvent = refreshAfterSync;
+        window.addEventListener('xynra:sync', this._onSyncEvent);
+        // SyncManager is created asynchronously during app bootstrap; subscribe
+        // once it is available (retry briefly if transactions opened first).
+        const bindSyncManager = () => {
+            if (this._unsubscribeSync || this._syncListenerAttached) return;
+            const sm = window.SyncManager;
+            if (sm && typeof sm.subscribe === 'function') {
+                this._syncListenerAttached = true;
+                this._unsubscribeSync = sm.subscribe(refreshAfterSync);
+            }
+        };
+        bindSyncManager();
+        if (!this._unsubscribeSync) {
+            let tries = 0;
+            const timer = setInterval(() => {
+                bindSyncManager();
+                if (this._unsubscribeSync || ++tries > 20) clearInterval(timer);
+            }, 150);
+            this._syncBindTimer = timer;
+        }
+    }
+
+    destroy() {
+        if (this._onSyncEvent) {
+            window.removeEventListener('xynra:sync', this._onSyncEvent);
+            this._onSyncEvent = null;
+        }
+        if (this._unsubscribeSync) {
+            try { this._unsubscribeSync(); } catch (_) { /* ignore */ }
+            this._unsubscribeSync = null;
+        }
+        this._syncListenerAttached = false;
+        if (this._syncBindTimer) clearInterval(this._syncBindTimer);
+        this._syncBindTimer = null;
     }
 
     bindEvents() {
@@ -45,14 +92,21 @@ export class Transactions {
             this.filters.status = e.target.value || '';
             this.renderList();
         });
+        document.getElementById('txn-sync-filter')?.addEventListener('change', (e) => {
+            this.filters.sync = e.target.value || '';
+            this.renderList();
+        });
+        document.getElementById('txn-export-btn')?.addEventListener('click', () => this.exportCsv());
         document.getElementById('txn-reset-filter')?.addEventListener('click', () => {
-            this.filters = { search: '', payment: '', status: '' };
+            this.filters = { search: '', payment: '', status: '', sync: '' };
             const search = document.getElementById('txn-search');
             const payment = document.getElementById('txn-payment-filter');
             const status = document.getElementById('txn-status-filter');
+            const sync = document.getElementById('txn-sync-filter');
             if (search) search.value = '';
             if (payment) payment.value = '';
             if (status) status.value = '';
+            if (sync) sync.value = '';
             this.renderList();
         });
 
@@ -101,6 +155,8 @@ export class Transactions {
         const discountAmount = Number(t.discountAmount ?? t.discount ?? 0) || 0;
         const tax = Number(t.tax ?? 0) || 0;
         const total = Number(t.total ?? (subtotal - discountAmount + tax)) || 0;
+        const hasLocalSync = ['pending', 'failed', 'synced'].includes(t.syncStatus);
+        const syncStatus = hasLocalSync ? t.syncStatus : (t._offline ? 'pending' : 'synced');
         return {
             ...t,
             id: String(t.id ?? '-'),
@@ -114,7 +170,9 @@ export class Transactions {
             cashierName,
             items,
             itemsCount: items.length || Number(t.itemsCount ?? t.items_count ?? 0) || 0,
-            status: t.status || 'completed'
+            status: t.status || 'completed',
+            syncStatus,
+            offlineOrigin: !!(t._cached || t._offline || t.offline || hasLocalSync)
         };
     }
 
@@ -128,18 +186,25 @@ export class Transactions {
             remote = [];
         }
 
+        // Durable offline transactions (survive reload, carry sync status).
+        let cached = [];
+        try {
+            cached = (await OfflineDB.getCachedTransactions()) || [];
+        } catch (_) { cached = []; }
+
         // Local POS sales live in state. Merge them with the API history and
         // de-duplicate by id so freshly created receipts are immediately reprintable.
+        // Precedence: API -> state local -> IndexedDB (most authoritative sync status).
         const local = [
             ...(Array.isArray(this.state.get('transactions')) ? this.state.get('transactions') : []),
             ...(this.state.get('pos.lastTransaction') ? [this.state.get('pos.lastTransaction')] : [])
         ];
 
         const map = new Map();
-        [...local, ...remote].forEach(raw => {
-            if (!raw) return;
+        [...remote, ...local, ...cached].forEach(raw => {
+            if (!raw || raw.id === undefined || raw.id === null) return;
             const tx = this.normalizeTransaction(raw);
-            if (!map.has(tx.id)) map.set(tx.id, tx);
+            map.set(tx.id, tx);
         });
 
         this.transactions = Array.from(map.values()).sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -155,7 +220,8 @@ export class Transactions {
                 tx.cashierName.toLowerCase().includes(search);
             const matchesPayment = !this.filters.payment || tx.paymentMethod === this.filters.payment;
             const matchesStatus = !this.filters.status || tx.status === this.filters.status;
-            return matchesSearch && matchesPayment && matchesStatus;
+            const matchesSync = !this.filters.sync || tx.syncStatus === this.filters.sync;
+            return matchesSearch && matchesPayment && matchesStatus && matchesSync;
         });
     }
 
@@ -188,6 +254,20 @@ export class Transactions {
         const map = { completed: 'success', voided: 'danger', refunded: 'warning', pending: 'info' };
         const labels = { completed: 'Selesai', voided: 'Void', refunded: 'Refund', pending: 'Pending' };
         return `<span class="badge bg-${map[status] || 'secondary'}">${this.escapeHtml(labels[status] || status)}</span>`;
+    }
+
+    getSyncBadge(tx) {
+        if (!tx) return '';
+        if (tx.syncStatus === 'pending') {
+            return '<span class="badge bg-warning sync-badge sync-badge-pending" title="Transaksi tersimpan lokal dan menunggu sinkronisasi">Pending Sync</span>';
+        }
+        if (tx.syncStatus === 'failed') {
+            return '<span class="badge bg-danger sync-badge sync-badge-failed" title="Sinkronisasi transaksi gagal">Sync Failed</span>';
+        }
+        if (tx.offlineOrigin) {
+            return '<span class="badge bg-success sync-badge sync-badge-synced" title="Transaksi offline telah tersinkronisasi">Synced</span>';
+        }
+        return '';
     }
 
     escapeHtml(value) {
@@ -251,7 +331,7 @@ export class Transactions {
             } else {
                 tbody.innerHTML = list.map(tx => `
                     <tr data-id="${this.escapeHtml(tx.id)}" class="txn-row">
-                        <td class="txn-id-cell">#${this.escapeHtml(tx.id)}</td>
+                        <td class="txn-id-cell">#${this.escapeHtml(tx.id)} ${this.getSyncBadge(tx)}</td>
                         <td>${this.escapeHtml(this.formatDate(tx.date))}</td>
                         <td>${this.escapeHtml(tx.customerName)}</td>
                         <td>${this.escapeHtml(tx.cashierName)}</td>
@@ -277,7 +357,7 @@ export class Transactions {
                     <article class="txn-card" data-id="${this.escapeHtml(tx.id)}">
                         <div class="txn-card-head">
                             <strong>#${this.escapeHtml(tx.id)}</strong>
-                            ${this.getStatusBadge(tx.status)}
+                            <span class="txn-card-badges">${this.getStatusBadge(tx.status)} ${this.getSyncBadge(tx)}</span>
                         </div>
                         <div class="txn-card-meta">
                             <span>${this.escapeHtml(this.formatDate(tx.date))}</span>
@@ -336,9 +416,11 @@ export class Transactions {
                     <div><span class="text-muted small">Kasir</span><div>${this.escapeHtml(tx.cashierName)}</div></div>
                     <div><span class="text-muted small">Pelanggan</span><div>${this.escapeHtml(tx.customerName)}</div></div>
                     <div><span class="text-muted small">Pembayaran</span><div>${this.escapeHtml(this.getPaymentLabel(tx.paymentMethod))}</div></div>
-                    <div><span class="text-muted small">Status</span><div>${this.getStatusBadge(tx.status)}</div></div>
+                    <div><span class="text-muted small">Status</span><div>${this.getStatusBadge(tx.status)} ${this.getSyncBadge(tx)}</div></div>
+                    <div><span class="text-muted small">Sumber</span><div>${tx.offlineOrigin ? 'Offline / Lokal' : 'Server'}</div></div>
                     <div><span class="text-muted small">Total</span><div class="txn-detail-total">${this.escapeHtml(this.formatCurrency(tx.total))}</div></div>
                 </div>
+                ${tx.syncStatus === 'failed' && tx.lastError ? `<p class="text-danger small">Error sinkronisasi: ${this.escapeHtml(tx.lastError)}</p>` : ''}
                 ${items}
             `,
             footer: `
@@ -350,6 +432,45 @@ export class Transactions {
         });
     }
 
+    exportCsv() {
+        const list = this.getFilteredTransactions();
+        if (!list.length) {
+            this.notification.warning('Tidak ada transaksi untuk diekspor');
+            return;
+        }
+        const header = ['ID', 'Tanggal', 'Pelanggan', 'Kasir', 'Item', 'Metode', 'Total', 'Status', 'Sync'];
+        const escape = (v) => {
+            const str = String(v ?? '');
+            return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+        };
+        const rows = list.map(tx => [
+            tx.id, new Date(tx.date).toISOString(), tx.customerName, tx.cashierName,
+            tx.itemsCount, this.getPaymentLabel(tx.paymentMethod), tx.total, tx.status, tx.syncStatus
+        ]);
+        const csv = [header, ...rows].map(r => r.map(escape).join(',')).join('\n');
+        const dateTag = new Date().toISOString().slice(0, 10);
+        try {
+            const exporter = this.app?.modules?.export;
+            if (exporter && typeof exporter.downloadFile === 'function') {
+                exporter.downloadFile(csv, `transaksi-${dateTag}.csv`, 'text/csv;charset=utf-8');
+            } else {
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `transaksi-${dateTag}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+            this.notification.success(`${list.length} transaksi diekspor ke CSV`);
+        } catch (error) {
+            console.error('Export transactions failed:', error);
+            this.notification.error('Gagal mengekspor transaksi');
+        }
+    }
+
     async render() {
         const printDisabled = !!this.receipt?.isDisabled?.();
         return `
@@ -357,6 +478,9 @@ export class Transactions {
                 <div class="page-header">
                     <h1>Riwayat Transaksi</h1>
                     <div class="header-actions">
+                        <button type="button" class="btn btn-secondary" id="txn-export-btn">
+                            <i class="icon-download"></i> Export CSV
+                        </button>
                         <button type="button" class="btn btn-primary" id="go-pos-btn">
                             <i class="icon-plus"></i> Transaksi Baru
                         </button>
@@ -389,6 +513,15 @@ export class Transactions {
                                     <option value="completed">Selesai</option>
                                     <option value="voided">Void</option>
                                     <option value="refunded">Refund</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="txn-sync-filter">Status Sinkron</label>
+                                <select id="txn-sync-filter" class="form-select">
+                                    <option value="">Semua</option>
+                                    <option value="pending">Pending Sync</option>
+                                    <option value="synced">Synced</option>
+                                    <option value="failed">Sync Failed</option>
                                 </select>
                             </div>
                             <div class="form-group txn-filter-action">
